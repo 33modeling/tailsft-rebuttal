@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# tailsft-rebuttal on 스페이스(H100) nodes. Same commands on every node and for every new experiment (no "run.sh v4"):
+#   bash scripts/run.sh                  setup once (shared lock), node check, then one worker for all GPUs of this node until
+#                                        the queue is done, then the report. Ctrl-C releases this node's tasks; any node
+#                                        or a restart resumes them from their last save.
+#   bash scripts/run.sh status [--full]  needs attention, tasks with moving numbers and starts, summary box last (KST)
+#   bash scripts/run.sh report           one text file; prints its path
+#   bash scripts/run.sh retry-failed     a person, after fixing the cause: clear every failure record
+# No CPU tests and no model downloads in this script: tests run on the PC before push (python -m unittest).
+set -euo pipefail
+REPO=$(cd "$(dirname "$0")/.." && pwd)
+cd "$REPO"
+. "$REPO/scripts/cluster_env.sh"
+ACTION=${1:-all}
+log() { echo "$(date +%H:%M:%S) [$HOST] $*"; }
+py() { "$PY" -m tailsft_rebuttal --work "$WORK" "$@"; }
+need_setup() { [ -x "$PY" ] || { echo "setup has not run yet (no $PY): bash scripts/run.sh" >&2; exit 1; }; }
+
+setup() {   # once per code version, under a lock with an owner and heartbeat (stale after 5 min)
+  local stamp=$WORK/.setup.done lock=$WORK/.setup.lock beat
+  if [ -f "$stamp" ] && [ "$(cut -d' ' -f2 "$stamp")" = "$CODE" ] && [ -x "$PY" ]; then return; fi
+  while ! mkdir "$lock" 2>/dev/null; do
+    local owner host pid age; owner=$(cat "$lock/owner" 2>/dev/null || true); host=${owner%% *}; pid=${owner##* }
+    age=$(( $(date +%s) - $(stat -c %Y "$lock/owner" 2>/dev/null || date +%s) ))
+    if { [ "$host" = "$HOST" ] && ! kill -0 "$pid" 2>/dev/null; } || [ "$age" -gt 300 ]; then rm -rf "$lock"; continue; fi
+    log "setup is running on ${host:-?}; waiting"; sleep 15
+  done
+  echo "$HOST $$" > "$lock/owner"
+  ( while [ -d "$lock" ]; do touch "$lock/owner" 2>/dev/null || true; sleep 30; done ) & beat=$!
+  trap 'kill '"$beat"' 2>/dev/null || true; rm -rf "'"$lock"'"' EXIT
+  if [ ! -x "$PY" ]; then /usr/bin/env python3 -m venv "$WORK/.venv"; fi   # venv 만들 때만 기본 python
+  # torch·torchvision·torchaudio 는 requirements-h100.txt 에서 한 index 로 같이 설치한다(섞인 CUDA 빌드 사고)
+  "$PY" -m pip install -q --timeout 60 --retries 5 -r requirements-h100.txt
+  "$PY" -c "import tailsft_rebuttal" || { echo "setup: cannot import tailsft_rebuttal with $PY" >&2; exit 2; }
+  "$PY" -m pip freeze > "$WORK/logs/pip-freeze-$CODE.txt"   # exact versions next to the results
+  echo "$(date -Iseconds) $CODE $HOST" > "$stamp"
+  kill "$beat" 2>/dev/null || true; rm -rf "$lock"; trap - EXIT
+}
+
+gpus() {
+  command -v nvidia-smi >/dev/null || { echo "no nvidia-smi on $HOST: run this on a GPU node" >&2; exit 2; }
+  nvidia-smi --query-gpu=index --format=csv,noheader | tr '\n' ' '
+}
+
+# Worker output goes only to its log file; the screen follows it (tail --pid), so an SSH drop does not kill a worker.
+# A worker takes a task lease before it touches its GPU; no GPU keep-alive jobs next to training.
+PIDS=()
+stop_workers() {
+  trap - INT TERM
+  log "stopping workers on this node (tasks are released and resume from their last save)"
+  for pid in "${PIDS[@]:-}"; do [ -n "$pid" ] && kill -TERM "$pid" 2>/dev/null || true; done
+  wait 2>/dev/null || true; exit 130
+}
+run_workers() {   # one worker per node: every task uses all GPUs of the node (torchrun, one vLLM per GPU, verl)
+  local logf start rc=0
+  gpus >/dev/null
+  logf=$WORK/logs/queue-$HOST.log; start=$(stat -c %s "$logf" 2>/dev/null || echo 0)
+  trap stop_workers INT TERM
+  ( exec setsid nice -n 5 "$PY" -m tailsft_rebuttal --work "$WORK" worker --wait ) >>"$logf" 2>&1 &
+  PIDS+=($!)
+  ( trap '' INT; tail -c +$((start + 1)) -F --pid="$!" "$logf" 2>/dev/null ) &
+  log "worker started (all GPUs: $(gpus)); log: $logf; task logs: $WORK/runs/<task>/logs/"
+  for pid in "${PIDS[@]}"; do wait "$pid" || rc=$?; done
+  trap - INT TERM; return $rc
+}
+
+report() { local out; out=$WORK/logs/report-$HOST-$(date +%Y%m%d-%H%M%S).txt; py report --out "$out" >/dev/null; echo "$out"; }
+
+case "$ACTION" in
+  status) need_setup; py status "${@:2}" ;;
+  report) need_setup; report ;;
+  retry-failed) need_setup; py retry-failed ;;
+  all)
+    [ $# -le 1 ] || { echo "usage: bash scripts/run.sh [status [--full] | report | retry-failed]" >&2; exit 2; }
+    gpus >/dev/null
+    setup
+    "$PY" -m tailsft_rebuttal.node_check   # tools, driver vs torch CUDA, socket path length, thread limits, heavy imports
+    run_workers || true
+    py status
+    log "report: $(report)" ;;
+  *) sed -n '2,8p' "$0"; exit 2 ;;
+esac

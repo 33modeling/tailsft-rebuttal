@@ -1,0 +1,18 @@
+# 클러스터 venv 설치 목록 (run.sh setup 이 "$PY" -m pip install -r 로 설치). 정확한 판은 setup 이 $WORK/logs/pip-freeze-<code>.txt 에 남긴다.
+# torch·torchvision·torchaudio 는 한 index(cu128) 에서. vLLM 0.11.0 은 torch 2.8.0(CUDA 12.8 빌드)을 요구하고, verl 0.6.1 은 vllm<=0.11.0 이다.
+# 드라이버 CUDA 가 12.8 보다 낮은 노드는 node_check 가 시작 전에 멈춘다(MMH3-8fa75da).
+# OLMo-3(Olmo3ForCausalLM): transformers 4.57 에 들어왔고 vLLM 0.11.0 은 olmo2 구현으로 돌린다(registry).
+--index-url https://download.pytorch.org/whl/cu128
+--extra-index-url https://pypi.org/simple
+torch==2.8.0
+torchvision==0.23.0
+torchaudio==2.8.0
+vllm==0.11.0
+verl==0.6.1
+transformers==4.57.1
+tensordict==0.10.0
+math-verify[antlr4_13_2]==0.9.0
+safetensors>=0.4.5
+pyarrow>=19.0
+pandas>=2.2
+huggingface-hub>=0.34,<1.0

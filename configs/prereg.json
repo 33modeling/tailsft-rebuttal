@@ -1,0 +1,20 @@
+{
+ "version": "1.0.0",
+ "registered": "2026-12-22, before any run",
+ "primary_metric": "mean of MATH-500 Level-5 (n=134) and AIME 2022-2025 (n=120) pass@16, unbiased estimator, averaged over 3 evaluation seed sets, then over 3 training seeds",
+ "margin_pp": 1.5,
+ "margin_reason": "about half of the paper's post-SFT pass@16 gains on these two benchmarks (+2.74 Level 5, +3.07 AIME)",
+ "tests": {
+  "H0_sft": "replication: TailSFT minus Standard > 0 (one-sided bootstrap p < 0.05)",
+  "H1_random": "TailSFT minus random left-out (same count, same ramp) is within +-1.5 pp (TOST, 90% interval)",
+  "H1b_current": "TailSFT minus smallest-current-loss left-out (no base-model reference) is within +-1.5 pp (TOST)",
+  "H2_fewer_examples": "TailSFT minus Standard stopped at 75% of its steps (the number of examples TailSFT trains on) is within +-1.5 pp (TOST)",
+  "family": "H1_random, H1b_current, H2_fewer_examples, Holm over the TOST p-values",
+  "H3_learning_rate": "descriptive (training seed 1): TailSFT and Standard at learning rates 1e-5, 2e-5, 3e-5; best against best",
+  "H4_temperature": "Standard sampled at the temperature where its pass@1 equals TailSFT's pass@1 (linear interpolation over T 1.0-1.3 for MATH-500, 0.6-0.9 for AIME) is not worse than TailSFT in pass@16 by more than 1.5 pp (one-sided 95% t bound over training seeds)",
+  "H5_grpo": "after GRPO (selected and last checkpoints): TailSFT minus Standard pass@1 > 0 (replication), TailSFT minus random within +-1.5 pp (TOST); training curves every 18 steps on MATH-500 Level 5",
+  "seed_sd": "descriptive: SD of the primary metric over training seeds of Standard SFT (the paper's +- are over evaluation seed sets of one training run)"
+ },
+ "reading": "If H0 holds and H1 or H2 holds, the gain does not need TailSFT's margin rule. If H0 does not hold, the replication fails at the paper's settings. Each test is reported whatever its direction.",
+ "secondary_benchmarks": "MATH-500 all levels, OMEGA-500 (pass@1, pass@16), reported for every arm"
+}

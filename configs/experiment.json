@@ -1,0 +1,27 @@
+{
+ "_note": "Queue of the TailSFT replication and controls (docs/DESIGN.md). Tasks are built from \"study\" by src/tailsft_rebuttal/study.py; the first model-output task is pilot/eval-format (gate: boxed answers in at least pilot_min_boxed of 100 samples), every evaluation waits for it (POLICY R2).",
+ "study": {
+  "seeds": [1, 2, 3],
+  "main_arms": ["std", "tail", "rand", "cur"],
+  "arms": {
+   "std": {"rule": "none", "f": 0.0, "schedule": "static", "what": "Standard SFT (f = 0)"},
+   "tail": {"rule": "tail", "f": 0.5, "schedule": "ramp", "what": "TailSFT ramp 0 -> 0.5 (the paper's selected arm)"},
+   "rand": {"rule": "random", "f": 0.5, "schedule": "ramp", "what": "same number left out at random"},
+   "cur": {"rule": "current", "f": 0.5, "schedule": "ramp", "what": "same number with the smallest current loss (no base-model reference)"}
+  },
+  "fewer_examples_arm": "std",
+  "fewer_examples_fraction": 0.75,
+  "temperature_grid": {"m500": [1.1, 1.2, 1.3], "aime": [0.7, 0.8, 0.9]},
+  "lr_arms": ["std", "tail"],
+  "lr_grid": [1e-05, 2e-05],
+  "lr_seeds": [1],
+  "pilot_min_boxed": 0.8,
+  "sft": {"epochs": 2, "batch": 64, "selection_batch": 16, "seq_len": 4096, "lr": 3e-05, "warmup": 0.03,
+          "weight_decay": 0.1, "betas": [0.9, 0.95], "eps": 1e-08, "clip": 1.0, "ckpt_minutes": 45},
+  "grpo_arms": ["std", "tail", "rand"],
+  "grpo": {"batch": 128, "mini_batch": 128, "n": 4, "lr": 2e-05, "epochs": 3, "prompt_len": 512, "response_len": 4096,
+           "save_freq": 18, "tokens_per_gpu": 24576, "expected_steps": 267}
+ },
+ "heavy_imports": ["vllm", "verl", "math_verify", "pyarrow", "safetensors"],
+ "_heavy_imports": "imported by node_check at start so a missing package stops the node before any task"
+}

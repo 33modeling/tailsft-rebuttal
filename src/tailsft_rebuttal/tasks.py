@@ -1,0 +1,233 @@
+"""작업 정의와 실행. 실제 작업 종류(prep·init_ce·sft·eval·grpo)는 run() 이 각 모듈로 보낸다(docs/DESIGN.md).
+example·example_parse 는 템플릿 시험(tests/fixtures/template_experiment.json)용으로 남겨 둔다.
+ 각 작업은 runs/<id>/ 에 results.jsonl(행), progress.json(움직이는 숫자·시작 횟수), 끝나면 COMPLETE.json.
+완료 표시는 작업 자신이 쓰는 COMPLETE.json 뿐(sft-diffusion-rl AGENTS.md 4절). example·example_parse 는 CPU 시험용 보기다:
+실제 작업(모델 생성·채점)으로 바꾸되 같은 모양(Saver·progress·gate)을 지킨다."""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import time
+from pathlib import Path
+
+from . import gate
+from .resume import Saver, read_json, read_lines, unique, write_json
+
+PREFIX = "TAILSFT_REBUTTAL"
+
+
+REAL_KINDS = ("prep", "init_ce", "sft", "eval", "grpo")
+
+
+def load_config(path):
+    cfg = json.loads(Path(path).read_text())
+    if "study" in cfg:
+        from . import study
+        cfg["tasks"] = study.build(cfg["study"])
+    return cfg
+
+
+def task_dir(runs, task):
+    return Path(runs) / task["id"]
+
+
+def is_done(runs, task):
+    return (task_dir(runs, task) / "COMPLETE.json").is_file()
+
+
+def blocked(runs, task, by_id):
+    return any(not is_done(runs, by_id[a]) for a in task.get("after", []))
+
+
+def _start(folder, task, code):
+    prog = read_json(folder / "progress.json", {}) or {}
+    done = len(unique(read_lines(folder / "results.jsonl")))
+    prog.update(total=task["rows"], done=done, code=code, starts=prog.get("starts", 0) + 1,
+                done_at_starts=(prog.get("done_at_starts", []) + [done])[-10:], last_start=time.time())
+    write_json(folder / "progress.json", prog)
+    return prog
+
+
+def _progress(folder):
+    prog = read_json(folder / "progress.json", {}) or {}
+    prog["done"] = len(unique(read_lines(folder / "results.jsonl")))
+    prog["updated"] = time.time()
+    write_json(folder / "progress.json", prog)
+
+
+def _step_sleep():
+    return float(os.environ.get(f"{PREFIX}_STEP_SLEEP", "0"))
+
+
+def fake_answer(task, i):
+    """보기용 '모델 출력'. 실제 작업에서는 모델이 쓴 원문(raw)이 들어간다."""
+    h = int(hashlib.sha256(f"{task['id']}:{i}".encode()).hexdigest(), 16)
+    good = (h % 1000) / 1000 < task.get("pass_rate", 1.0)
+    return f"Answer: {h % 97}" if good else ["answer is", "Answer: ", "<eos>"][h % 3]
+
+
+def parse(raw):
+    m = re.fullmatch(r"Answer: (\d+)", raw.strip())
+    return (True, "", int(m.group(1))) if m else (False, "format: no 'Answer: <number>'", None)
+
+
+def run_example(runs, task, code):
+    folder = task_dir(runs, task)
+    folder.mkdir(parents=True, exist_ok=True)
+    _start(folder, task, code)
+    path = folder / "results.jsonl"
+    rows = unique(read_lines(path))
+    have = {r["i"] for r in rows}
+    with Saver(path, on_flush=lambda: _progress(folder)) as saver:
+        for i in range(task["rows"]):
+            if i in have:
+                continue
+            saver.check()
+            if _step_sleep():
+                time.sleep(_step_sleep())
+            if task["kind"] == "example":
+                row = {"i": i, "out": hashlib.sha256(f"{task['id']}:{i}".encode()).hexdigest()[:16]}
+            elif task["kind"] == "example_parse":
+                raw = fake_answer(task, i)
+                ok, reason, value = parse(raw)
+                row = {"i": i, "raw": raw, "ok": ok, "reason": reason, "value": value}   # 원문(raw)은 항상 저장
+            else:
+                raise ValueError(f"unknown task kind {task['kind']}")
+            saver.add([row])
+            rows.append(row)
+            if "min_ok" in task:
+                stop = gate.early_stop([r for r in rows if "ok" in r], task["min_ok"])
+                if stop:
+                    saver.flush()
+                    raise gate.GateStop(stop)
+    _progress(folder)
+    final = unique(read_lines(path))
+    if "min_ok" in task:
+        kept = sum(1 for r in final if r.get("ok"))
+        if kept < task["min_ok"] * len(final):
+            raise gate.GateStop(f"{kept}/{len(final)} passed < required {task['min_ok']:.0%}")
+    write_json(folder / "COMPLETE.json", {"rows": len(final), "code": code, "at": time.time()})
+
+
+def _set_progress(folder, **kw):
+    prog = read_json(folder / "progress.json", {}) or {}
+    prog.update(kw, updated=time.time())
+    write_json(folder / "progress.json", prog)
+
+
+def _start_real(folder, task, code):
+    prog = read_json(folder / "progress.json", {}) or {}
+    done = prog.get("done", 0)
+    prog.update(total=prog.get("total", task.get("rows", 1)), done=done, code=code, starts=prog.get("starts", 0) + 1,
+                done_at_starts=(prog.get("done_at_starts", []) + [done])[-10:], last_start=time.time())
+    write_json(folder / "progress.json", prog)
+
+
+def _last_step(log):
+    try:
+        with open(log, "rb") as h:
+            h.seek(0, os.SEEK_END)
+            h.seek(max(0, h.tell() - 65536))
+            lines = h.read().decode(errors="replace").splitlines()
+    except OSError:
+        return 0
+    for line in reversed(lines):
+        try:
+            return json.loads(line)["step"] + 1
+        except (ValueError, KeyError):
+            continue
+    return 0
+
+
+def _init_ce(work, runs, task, progress):
+    import sys
+    import numpy as np
+    from . import children
+    from .data import BASE_MODEL, Examples
+    from .initce import merge
+    from .models import resolve
+    folder = task_dir(runs, task)
+    d = Path(work) / "data" / "omi"
+    out = d / "train_init_ce.npy"
+    if not out.exists():
+        n = len(Examples(d))
+        model = str(resolve(*BASE_MODEL))
+        gpus = children.gpu_ids()
+        if not gpus:
+            raise RuntimeError("no GPU visible")
+        count = lambda: sum(len(read_lines(f)) for f in folder.glob("shard-*.jsonl"))
+        progress(total=n, done=count())
+        jobs = [(f"initce-{i}", [sys.executable, "-m", "tailsft_rebuttal.initce", "--data", d, "--model", model, "--folder", folder,
+                                 "--shard", i, "--of", len(gpus)], dict(os.environ, CUDA_VISIBLE_DEVICES=g)) for i, g in enumerate(gpus)]
+        with children.StopOnSignal(folder):
+            children.run(jobs, folder, grace=600, poll=30, on_poll=lambda: progress(total=n, done=count()))
+        ce = merge(folder, n)
+        if np.isnan(ce).any():
+            raise RuntimeError(f"{int(np.isnan(ce).sum())} rows without a base-model loss")
+        tmp = d / "train_init_ce.tmp.npy"
+        np.save(tmp, ce)
+        os.replace(tmp, out)
+        progress(total=n, done=n)
+    ce = np.load(out)
+    return {"rows": int(len(ce)), "mean": float(ce.mean()), "p10": float(np.percentile(ce, 10)), "p90": float(np.percentile(ce, 90))}
+
+
+def _sft(work, runs, task, progress):
+    import shutil
+    import sys
+    from . import children
+    from .data import BASE_MODEL
+    from .evaluate import exported, model_dir
+    from .models import resolve
+    folder = task_dir(runs, task)
+    spec = {**task["sft"], "name": task["name"], "model": str(resolve(*BASE_MODEL)), "data": str(Path(work) / "data" / "omi"),
+            "export_dir": str(Path(work) / "models")}
+    write_json(folder / "spec.json", spec)
+    total = lambda: (read_json(folder / "plan.json", {}) or {}).get("total_steps", task.get("rows", 1))
+    if not (folder / "DONE.json").exists():
+        gpus = children.gpu_ids()
+        if not gpus:
+            raise RuntimeError("no GPU visible")
+        argv = [sys.executable, "-m", "torch.distributed.run", "--standalone", f"--nproc_per_node={len(gpus)}",
+                "-m", "tailsft_rebuttal.sft", "--spec", folder / "spec.json"]
+        with children.StopOnSignal(folder):
+            children.run([("torchrun", argv, dict(os.environ))], folder, grace=1800, poll=30,
+                         on_poll=lambda: progress(total=total(), done=_last_step(folder / "steps.jsonl")))
+    names = [f"sft-{task['name']}-" + ("final" if f == 1.0 else f"f{f}") for f in spec["export_fracs"]]
+    missing = [n for n in names if not exported(model_dir(work, n))]
+    if missing:
+        raise RuntimeError(f"SFT finished without exports {missing}")
+    shutil.rmtree(folder / "ckpt", ignore_errors=True)
+    progress(total=total(), done=total())
+    return {"exports": names, "plan": read_json(folder / "plan.json")}
+
+
+def run(runs, task, code):
+    if task["kind"] in ("example", "example_parse"):
+        return run_example(runs, task, code)
+    from . import data, evaluate, grpo
+    runs = Path(runs)
+    work = runs.parent
+    folder = task_dir(runs, task)
+    folder.mkdir(parents=True, exist_ok=True)
+    _start_real(folder, task, code)
+    progress = lambda **kw: _set_progress(folder, **kw)
+    kind = task["kind"]
+    if kind == "prep":
+        if not (work / "data" / "DONE.json").exists():
+            data.prep(work, log=lambda m: print(m, flush=True))
+        result = read_json(work / "data" / "DONE.json")
+        progress(total=1, done=1)
+    elif kind == "init_ce":
+        result = _init_ce(work, runs, task, progress)
+    elif kind == "sft":
+        result = _sft(work, runs, task, progress)
+    elif kind == "eval":
+        result = evaluate.run(work, runs, task, code, progress)
+    elif kind == "grpo":
+        result = grpo.run(work, runs, task, code, progress)
+    else:
+        raise ValueError(f"unknown task kind {kind}")
+    write_json(folder / "COMPLETE.json", {"code": code, "at": time.time(), "result": result})

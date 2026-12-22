@@ -1,0 +1,111 @@
+"""python -m tailsft_rebuttal --work <WORK> worker [--wait] | status [--full] | report --out <file> | retry-failed"""
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+import time
+import traceback
+from pathlib import Path
+
+from . import status as S
+from . import tasks as T
+from .gate import GateStop
+from .lease import Leases
+from .resume import Interrupted
+
+PREFIX = "TAILSFT_REBUTTAL"
+REPO = Path(__file__).resolve().parents[2]
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="tailsft_rebuttal", description=__doc__)
+    ap.add_argument("--work", default=os.environ.get(f"{PREFIX}_WORK"), required=os.environ.get(f"{PREFIX}_WORK") is None)
+    ap.add_argument("--config", default=str(REPO / "configs" / "experiment.json"))
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    w = sub.add_parser("worker"); w.add_argument("--wait", action="store_true")
+    w.add_argument("--limit", type=int, help="smoke run: N rows per task into runs-smoke/ (never counted as results)")
+    s = sub.add_parser("status"); s.add_argument("--full", action="store_true")
+    r = sub.add_parser("report"); r.add_argument("--out", required=True)
+    sub.add_parser("retry-failed")
+    a = ap.parse_args(argv)
+    runs = Path(a.work) / "runs"
+    cfg = T.load_config(a.config)
+    if (runs / "SMOKE.json").exists():
+        sys.exit(f"{runs} holds smoke output (SMOKE.json); smoke runs go to runs-smoke/ and are never results")
+    if a.cmd == "worker" and a.limit:
+        runs = Path(a.work) / "runs-smoke"   # smoke 결과는 따로, 표시도 따로(집계에 섞인 사고)
+        runs.mkdir(parents=True, exist_ok=True)
+        (runs / "SMOKE.json").write_text('{"smoke": true, "limit": %d}' % a.limit)
+        real = sorted({t["kind"] for t in cfg["tasks"] if t["kind"] in T.REAL_KINDS})
+        if real:   # 실제 작업은 줄 수를 줄여 돌릴 수 없다(smoke 값이 결과로 섞인 사고 TAG-c9cf60b)
+            sys.exit(f"--limit is for the template example tasks only; this config has {real}")
+        cfg = {**cfg, "tasks": [{**t, "rows": min(t["rows"], a.limit)} for t in cfg["tasks"]]}
+    leases = Leases(runs, code=os.environ.get(f"{PREFIX}_CODE", "unknown"),
+                    stale=float(os.environ.get(f"{PREFIX}_STALE", "900")))
+    if a.cmd == "status":
+        print(S.render(runs, cfg, leases, full=a.full))
+    elif a.cmd == "report":
+        out = Path(a.out)
+        if out.suffix != ".txt":   # R17: the cluster writes text only; .tex tables are made on the PC from this file
+            print(f"report writes plain text only (.txt), not {out.name}", file=sys.stderr)
+            return 2
+        out.parent.mkdir(parents=True, exist_ok=True)
+        if any(t["kind"] in T.REAL_KINDS for t in cfg["tasks"]):
+            from .analysis import report
+            text = report(Path(a.work), runs, cfg, S.render(runs, cfg, leases, full=True))
+        else:
+            lines = [S.render(runs, cfg, leases, full=True), ""]
+            for t in cfg["tasks"]:
+                final = T.read_lines(T.task_dir(runs, t) / "results.jsonl")
+                ok = sum(1 for x in final if x.get("ok"))
+                lines.append(f"{t['id']}: {len(final)} rows" + (f", passed {ok}" if "min_ok" in t else ""))
+            text = "\n".join(lines) + "\n"
+        out.write_text(text)
+        print(out)
+    elif a.cmd == "retry-failed":
+        print(f"cleared {leases.retry_failed()} failure records")
+    else:
+        return worker(runs, cfg, leases, a.wait)
+    return 0
+
+
+def worker(runs, cfg, leases, wait):
+    by_id = {t["id"]: t for t in cfg["tasks"]}
+    pause = float(os.environ.get(f"{PREFIX}_WAIT_SECONDS", "30"))
+    while True:
+        ran = False
+        for t in cfg["tasks"]:
+            if T.is_done(runs, t) or leases.stopped(t["id"]) or T.blocked(runs, t, by_id):
+                continue
+            lease = leases.acquire(t["id"])
+            if lease is None:
+                continue
+            ran = True
+            print(f"{time.strftime('%H:%M:%S')} {leases.worker} start {t['id']}", flush=True)
+            try:
+                T.run(runs, t, leases.code)
+                print(f"{time.strftime('%H:%M:%S')} done {t['id']}", flush=True)
+            except Interrupted as e:          # 멈춤: 실패로 세지 않고 lease 만 놓는다
+                print(f"interrupted {t['id']} ({e}); saved, released", flush=True)
+                lease.release()
+                return 130
+            except GateStop as e:
+                leases.record_failure(t["id"], f"GateStop: {e}")
+                print(f"STOP {t['id']}: {e}", flush=True)
+            except Exception:
+                leases.record_failure(t["id"], traceback.format_exc())
+                traceback.print_exc()
+            finally:
+                lease.release()
+        def dead(t):  # 끝날 수 없는 작업: 멈췄거나, 기다리는 작업이 멈춤
+            return leases.stopped(t["id"]) or any(dead(by_id[x]) for x in t.get("after", []))
+        left = [t for t in cfg["tasks"] if not T.is_done(runs, t) and not dead(t)]
+        if not wait or not left:
+            return 0
+        if not ran:
+            time.sleep(pause)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

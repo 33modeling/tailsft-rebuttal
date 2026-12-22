@@ -1,0 +1,22 @@
+{
+ "_note": "큐에 올릴 작업. 첫 작업은 실제 모델 출력 50~100개 이상으로 통과율을 재는 pilot 이고, 뒤 작업은 pilot 이 끝나야 시작한다(POLICY R2). 아래 example 종류는 템플릿 시험용 CPU 작업이니 실제 작업으로 바꿀 것.",
+ "tasks": [
+  {
+   "id": "pilot/parse",
+   "kind": "example_parse",
+   "rows": 200,
+   "min_ok": 0.5,
+   "pass_rate": 0.9
+  },
+  {
+   "id": "main/example",
+   "kind": "example",
+   "rows": 60,
+   "after": [
+    "pilot/parse"
+   ]
+  }
+ ],
+ "heavy_imports": [],
+ "_heavy_imports": "늦게 불리는 무거운 라이브러리(예: bitsandbytes, flash_attn)를 적으면 node_check 가 시작할 때 import 한다"
+}
