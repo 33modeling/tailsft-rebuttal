@@ -17,7 +17,7 @@ batch of an epoch is not used. Random draws (rule "random") come from (seed, mic
 the same examples and the same draws.
 
 Saves: a full checkpoint (model + optimizer, torch.distributed.checkpoint) every `ckpt_minutes` and when the task's
-STOP file appears (then exit 75); exports (bf16 Hugging Face folders) when the step count reaches each
+STOP file appears (then STOPPED.json and exit 75; torchrun itself then exits 1); exports (bf16 Hugging Face folders) when the step count reaches each
 `export_fracs` x total steps (before any checkpoint at or after that step, so a checkpoint implies the export).
 Rank 0 appends one line per optimizer step to steps.jsonl: learning rate, number left out, kept-token loss, gradient
 norm, and per selection batch the example ids, current CE and margins (for the analysis of what each rule leaves out)."""
@@ -45,6 +45,8 @@ import datetime as _dt
 # killed such phases before (TAG-f47deeb); POLICY R9 asks for 6 hours
 COLLECTIVE_TIMEOUT = _dt.timedelta(hours=6)
 TEST_STOP_AT = "TAILSFT_REBUTTAL_TEST_STOP_AT"   # tests only: behave as if STOP appeared after this step
+# torchrun reports any nonzero worker exit, 75 included, as its own exit 1: the task reads this file instead
+STOPPED = "STOPPED.json"
 
 
 class Plan:
@@ -250,6 +252,8 @@ def train(spec, run_dir):
             save_ckpt(run_dir, done, model, opt, rank)
             last_save = time.monotonic()
             if flags[0] > 0:
+                if rank == 0:
+                    write_json(Path(run_dir) / STOPPED, {"step": done, "at": time.time()})
                 return INTERRUPTED
     if rank == 0:
         write_json(Path(run_dir) / "DONE.json", {"steps": plan.total, "at": time.time()})

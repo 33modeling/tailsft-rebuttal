@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 
 from . import gate
-from .resume import Saver, read_json, read_lines, unique, write_json
+from .resume import Interrupted, Saver, read_json, read_lines, unique, write_json
 
 PREFIX = "TAILSFT_REBUTTAL"
 
@@ -174,6 +174,23 @@ def _init_ce(work, runs, task, progress):
     return {"rows": int(len(ce)), "mean": float(ce.mean()), "p10": float(np.percentile(ce, 10)), "p90": float(np.percentile(ce, 90))}
 
 
+def run_torchrun(folder, argv, *, grace=1800, poll=30, on_poll=None):
+    """torchrun exits 1 whenever a worker exits nonzero, also when every rank saved and exited 75 after a STOP.
+    The SFT ranks write STOPPED.json just before that exit, so: exit != 0 with the file = Interrupted (resume later),
+    without it = failure."""
+    from . import children
+    from .sft import STOPPED
+    folder = Path(folder)
+    marker = folder / STOPPED
+    marker.unlink(missing_ok=True)
+    try:
+        return children.run([("torchrun", argv, dict(os.environ))], folder, grace=grace, poll=poll, on_poll=on_poll)
+    except RuntimeError:
+        if marker.is_file():
+            raise Interrupted(f"SFT saved at step {(read_json(marker, {}) or {}).get('step')} and stopped")
+        raise
+
+
 def _sft(work, runs, task, progress):
     import shutil
     import sys
@@ -193,8 +210,7 @@ def _sft(work, runs, task, progress):
         argv = [sys.executable, "-m", "torch.distributed.run", "--standalone", f"--nproc_per_node={len(gpus)}",
                 "-m", "tailsft_rebuttal.sft", "--spec", folder / "spec.json"]
         with children.StopOnSignal(folder):
-            children.run([("torchrun", argv, dict(os.environ))], folder, grace=1800, poll=30,
-                         on_poll=lambda: progress(total=total(), done=_last_step(folder / "steps.jsonl")))
+            run_torchrun(folder, argv, on_poll=lambda: progress(total=total(), done=_last_step(folder / "steps.jsonl")))
     names = [f"sft-{task['name']}-" + ("final" if f == 1.0 else f"f{f}") for f in spec["export_fracs"]]
     missing = [n for n in names if not exported(model_dir(work, n))]
     if missing:

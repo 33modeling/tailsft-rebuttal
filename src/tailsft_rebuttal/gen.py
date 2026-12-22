@@ -32,8 +32,10 @@ def _fake():
         def apply_chat_template(self, messages, chat_template=None, tokenize=False, add_generation_prompt=True):
             return "<user> " + messages[-1]["content"] + " <assistant>"
 
+        unk_token_id = None
+
         def convert_tokens_to_ids(self, t):
-            return 0
+            return {"<|endoftext|>": 0}.get(t)
 
     class LLM:
         def __init__(self, **kw):
@@ -99,7 +101,7 @@ def main(argv=None):
         llm = LLM(model=model["path"], tokenizer=model["path"], dtype="bfloat16", max_model_len=sp["max_model_len"],
                   gpu_memory_utilization=0.88, seed=0, enable_prefix_caching=True)
         tok = llm.get_tokenizer()
-        stop_ids = [tok.convert_tokens_to_ids(t) for t in prompts.STOP_TOKENS]
+        stop_ids = prompts.stop_token_ids(tok)
         chunk = max(1, int(os.environ.get("TAILSFT_REBUTTAL_GEN_CHUNK", sp.get("chunk_requests", 32))))
         for s in range(0, len(left), chunk):
             if should_stop(folder):

@@ -7,11 +7,19 @@ arm, recorded as a deviation in docs/DESIGN.md.
 
 grade_many runs the checks in worker processes with a hard limit per answer: a check that does not return in
 `limit` seconds counts as wrong, is recorded, and its worker is replaced (math-verify's own SIGALRM timeout cannot
-interrupt work inside one C call; offpolicy-misranking V9 X15 hang, 12-21)."""
+interrupt work inside one C call; offpolicy-misranking V9 X15 hang, 12-21). HardChecker does the same one answer at a
+time for the GRPO reward."""
 from __future__ import annotations
 
+import json
 import multiprocessing as mp
 import os
+import select
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
 
 HARD_SECONDS = float(os.environ.get("TAILSFT_REBUTTAL_VERIFY_SECONDS", "30"))
 
@@ -100,3 +108,77 @@ def grade_many(pairs, *, processes=16, limit=None, on_timeout=None):
             pool.terminate()
             pool.join()
     return out
+
+
+SRC = str(Path(__file__).resolve().parents[1])
+
+
+class HardChecker:
+    """is_correct in a separate process with a hard limit per answer, for callers that check one answer at a time
+    (the GRPO reward inside verl). A check that does not answer in `limit` seconds counts as wrong, is logged to
+    stderr, and the process is killed and started again at the next call. Answers without a boxed expression are
+    decided here without the process."""
+
+    def __init__(self, limit=None):
+        self.limit = HARD_SECONDS if limit is None else limit
+        self.proc, self.timeouts, self.lock = None, 0, threading.Lock()
+
+    def _start(self):
+        env = dict(os.environ, PYTHONPATH=SRC + os.pathsep + os.environ.get("PYTHONPATH", ""))
+        self.proc = subprocess.Popen([sys.executable, "-m", "tailsft_rebuttal.grader", "--serve"], stdin=subprocess.PIPE,
+                                     stdout=subprocess.PIPE, env=env, text=True, bufsize=1)
+
+    def _kill(self):
+        if self.proc is not None:
+            try:
+                self.proc.kill()
+                self.proc.wait(timeout=30)
+            except Exception:  # noqa: BLE001 - gone already
+                pass
+        self.proc = None
+
+    def __call__(self, gold, text):
+        if parse_answer(text) is None:
+            return False
+        with self.lock:
+            if self.proc is None or self.proc.poll() is not None:
+                self._start()
+            try:
+                self.proc.stdin.write(json.dumps([str(gold), text]) + "\n")
+                self.proc.stdin.flush()
+                ready, _, _ = select.select([self.proc.stdout], [], [], self.limit)
+                line = self.proc.stdout.readline() if ready else ""
+            except (BrokenPipeError, OSError):
+                line = ""
+            if line:
+                return bool(json.loads(line))
+            self.timeouts += 1
+            print(f"[grader] check gave no answer in {self.limit:g} s (timeouts so far {self.timeouts}); counted wrong; "
+                  f"gold {str(gold)[:80]!r} answer tail {text[-200:]!r}", file=sys.stderr, flush=True)
+            self._kill()
+            return False
+
+    def close(self):
+        with self.lock:
+            self._kill()
+
+    def __getstate__(self):          # verl may pickle the reward function (cloudpickle by value): no lock, no process
+        return {"limit": self.limit}
+
+    def __setstate__(self, state):
+        self.__init__(state["limit"])
+
+
+def serve():
+    """--serve: one JSON line [gold, text] in, one JSON line true/false out. Library output goes to stderr."""
+    out = os.fdopen(os.dup(sys.stdout.fileno()), "w", buffering=1)
+    sys.stdout = sys.stderr
+    for line in sys.stdin:
+        gold, text = json.loads(line)
+        if gold == TEST_SLEEP:
+            time.sleep(600)
+        out.write(json.dumps(bool(is_correct(gold, text))) + "\n")
+
+
+if __name__ == "__main__" and "--serve" in sys.argv:
+    serve()

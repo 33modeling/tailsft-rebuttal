@@ -16,6 +16,20 @@ EOS = "<|endoftext|>"
 STOP_TOKENS = ("<|endoftext|>", "<|im_end|>")
 
 
+def stop_token_ids(tokenizer):
+    """Ids of STOP_TOKENS that the tokenizer really has (a missing one maps to None or the unknown id, and a None in
+    vLLM's stop_token_ids fails every request). The end-of-text token must be there."""
+    unk = getattr(tokenizer, "unk_token_id", None)
+    ids = {}
+    for t in STOP_TOKENS:
+        i = tokenizer.convert_tokens_to_ids(t)
+        if isinstance(i, int) and i >= 0 and (unk is None or i != unk):
+            ids[t] = i
+    if EOS not in ids:
+        raise ValueError(f"tokenizer has no {EOS} token")
+    return sorted(set(ids.values()))
+
+
 def user_message(problem):
     return problem.rstrip() + "\n\n" + INSTRUCTION
 
