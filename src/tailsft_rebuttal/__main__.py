@@ -70,13 +70,28 @@ def main(argv=None):
     return 0
 
 
+BROKEN_AFTER = 3   # 서로 다른 작업이 이만큼 연달아 실패하고 그 사이 끝난 작업이 없으면 이 노드의 고장으로 본다
+
+
 def worker(runs, cfg, leases, wait):
+    leases.beat_worker()
+    try:
+        return _worker(runs, cfg, leases, wait)
+    finally:
+        leases.end_worker()
+
+
+def _worker(runs, cfg, leases, wait):
+    row = {}       # 마지막으로 끝낸 작업 뒤에 연달아 실패한 작업 id -> 종류
     by_id = {t["id"]: t for t in cfg["tasks"]}
     pause = float(os.environ.get(f"{PREFIX}_WAIT_SECONDS", "30"))
     while True:
         ran = False
-        for t in cfg["tasks"]:
+        # 방금 실패한 종류는 뒤로: 한 종류의 코드 오류 때문에 멀쩡한 노드가 멈추지 않게 다른 종류를 먼저 한다
+        for t in sorted(cfg["tasks"], key=lambda t: (t["kind"] in row.values(), t["id"] in row)):
             if T.is_done(runs, t) or leases.stopped(t["id"]) or T.blocked(runs, t, by_id):
+                continue
+            if leases.left_to_others(t["id"]):
                 continue
             lease = leases.acquire(t["id"])
             if lease is None:
@@ -86,6 +101,7 @@ def worker(runs, cfg, leases, wait):
             try:
                 T.run(runs, t, leases.code)
                 print(f"{time.strftime('%H:%M:%S')} done {t['id']}", flush=True)
+                row.clear()
             except Interrupted as e:          # 멈춤: 실패로 세지 않고 lease 만 놓는다
                 print(f"interrupted {t['id']} ({e}); saved, released", flush=True)
                 lease.release()
@@ -96,8 +112,15 @@ def worker(runs, cfg, leases, wait):
             except Exception:
                 leases.record_failure(t["id"], traceback.format_exc())
                 traceback.print_exc()
+                row[t["id"]] = t["kind"]
             finally:
                 lease.release()
+            if len(row) >= BROKEN_AFTER:
+                print(f"NODE STOPPED {leases.worker}: {len(row)} different tasks failed in a row and none finished in "
+                      f"between ({', '.join(row)}); see runs/.failures/", flush=True)
+                return 1
+            if t["id"] in row:
+                break              # 순서를 다시 정한다
         def dead(t):  # 끝날 수 없는 작업: 멈췄거나, 기다리는 작업이 멈춤
             return leases.stopped(t["id"]) or any(dead(by_id[x]) for x in t.get("after", []))
         left = [t for t in cfg["tasks"] if not T.is_done(runs, t) and not dead(t)]
