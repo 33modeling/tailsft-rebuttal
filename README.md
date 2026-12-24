@@ -10,34 +10,36 @@ Made from the space-cloud-dev template (setup order and rules: space-cloud-dev R
 <!-- code-structure:begin -->
 ## Code structure
 
+[**Data flow, change impact, tests and maintenance →**](./docs/code-atlas.md)
+
 ![tailsft-rebuttal · Code structure](./docs/code-structure.svg)
 
-[Full-size SVG](./docs/code-structure.svg) · [Source tree `207b5086a8`](https://github.com/33modeling/tailsft-rebuttal/tree/207b5086a81d9422cafb5f4d68ec130e3b4e860c)
+[Full-size SVG](./docs/code-structure.svg) · [Source tree `be8bbdfb3c`](https://github.com/33modeling/tailsft-rebuttal/tree/be8bbdfb3c2599ead0442ed087503f3bdc5fec71)
 
 <details>
 <summary>Source paths and references</summary>
 
-- [`src/tailsft_rebuttal/__main__.py`](https://github.com/33modeling/tailsft-rebuttal/blob/207b5086a81d9422cafb5f4d68ec130e3b4e860c/src/tailsft_rebuttal/__main__.py)
-  - [L11](https://github.com/33modeling/tailsft-rebuttal/blob/207b5086a81d9422cafb5f4d68ec130e3b4e860c/src/tailsft_rebuttal/__main__.py#L11) imports → [`src/tailsft_rebuttal/status.py`](https://github.com/33modeling/tailsft-rebuttal/blob/207b5086a81d9422cafb5f4d68ec130e3b4e860c/src/tailsft_rebuttal/status.py)
-  - [L12](https://github.com/33modeling/tailsft-rebuttal/blob/207b5086a81d9422cafb5f4d68ec130e3b4e860c/src/tailsft_rebuttal/__main__.py#L12) imports → [`src/tailsft_rebuttal/tasks.py`](https://github.com/33modeling/tailsft-rebuttal/blob/207b5086a81d9422cafb5f4d68ec130e3b4e860c/src/tailsft_rebuttal/tasks.py)
-  - [L14](https://github.com/33modeling/tailsft-rebuttal/blob/207b5086a81d9422cafb5f4d68ec130e3b4e860c/src/tailsft_rebuttal/__main__.py#L14) imports → [`src/tailsft_rebuttal/lease.py`](https://github.com/33modeling/tailsft-rebuttal/blob/207b5086a81d9422cafb5f4d68ec130e3b4e860c/src/tailsft_rebuttal/lease.py)
-- [`src/tailsft_rebuttal/tasks.py`](https://github.com/33modeling/tailsft-rebuttal/blob/207b5086a81d9422cafb5f4d68ec130e3b4e860c/src/tailsft_rebuttal/tasks.py)
-  - [L147](https://github.com/33modeling/tailsft-rebuttal/blob/207b5086a81d9422cafb5f4d68ec130e3b4e860c/src/tailsft_rebuttal/tasks.py#L147) imports → [`src/tailsft_rebuttal/children.py`](https://github.com/33modeling/tailsft-rebuttal/blob/207b5086a81d9422cafb5f4d68ec130e3b4e860c/src/tailsft_rebuttal/children.py)
-  - [L148](https://github.com/33modeling/tailsft-rebuttal/blob/207b5086a81d9422cafb5f4d68ec130e3b4e860c/src/tailsft_rebuttal/tasks.py#L148) imports → [`src/tailsft_rebuttal/data.py`](https://github.com/33modeling/tailsft-rebuttal/blob/207b5086a81d9422cafb5f4d68ec130e3b4e860c/src/tailsft_rebuttal/data.py)
-  - [L149](https://github.com/33modeling/tailsft-rebuttal/blob/207b5086a81d9422cafb5f4d68ec130e3b4e860c/src/tailsft_rebuttal/tasks.py#L149) imports → [`src/tailsft_rebuttal/initce.py`](https://github.com/33modeling/tailsft-rebuttal/blob/207b5086a81d9422cafb5f4d68ec130e3b4e860c/src/tailsft_rebuttal/initce.py)
-- [`src/tailsft_rebuttal/initce.py`](https://github.com/33modeling/tailsft-rebuttal/blob/207b5086a81d9422cafb5f4d68ec130e3b4e860c/src/tailsft_rebuttal/initce.py)
-  - [L16](https://github.com/33modeling/tailsft-rebuttal/blob/207b5086a81d9422cafb5f4d68ec130e3b4e860c/src/tailsft_rebuttal/initce.py#L16) imports → [`src/tailsft_rebuttal/children.py`](https://github.com/33modeling/tailsft-rebuttal/blob/207b5086a81d9422cafb5f4d68ec130e3b4e860c/src/tailsft_rebuttal/children.py)
-  - [L17](https://github.com/33modeling/tailsft-rebuttal/blob/207b5086a81d9422cafb5f4d68ec130e3b4e860c/src/tailsft_rebuttal/initce.py#L17) imports → [`src/tailsft_rebuttal/resume.py`](https://github.com/33modeling/tailsft-rebuttal/blob/207b5086a81d9422cafb5f4d68ec130e3b4e860c/src/tailsft_rebuttal/resume.py)
-  - [L74](https://github.com/33modeling/tailsft-rebuttal/blob/207b5086a81d9422cafb5f4d68ec130e3b4e860c/src/tailsft_rebuttal/initce.py#L74) imports → [`src/tailsft_rebuttal/data.py`](https://github.com/33modeling/tailsft-rebuttal/blob/207b5086a81d9422cafb5f4d68ec130e3b4e860c/src/tailsft_rebuttal/data.py)
-- [`src/tailsft_rebuttal/tasks.py:223`](https://github.com/33modeling/tailsft-rebuttal/blob/207b5086a81d9422cafb5f4d68ec130e3b4e860c/src/tailsft_rebuttal/tasks.py#L223) · [`run`](https://github.com/33modeling/tailsft-rebuttal/blob/207b5086a81d9422cafb5f4d68ec130e3b4e860c/src/tailsft_rebuttal/tasks.py#L223)
-  - [L225](https://github.com/33modeling/tailsft-rebuttal/blob/207b5086a81d9422cafb5f4d68ec130e3b4e860c/src/tailsft_rebuttal/tasks.py#L225) calls → [`run_example`](https://github.com/33modeling/tailsft-rebuttal/blob/207b5086a81d9422cafb5f4d68ec130e3b4e860c/src/tailsft_rebuttal/tasks.py#L76)
-  - [L229](https://github.com/33modeling/tailsft-rebuttal/blob/207b5086a81d9422cafb5f4d68ec130e3b4e860c/src/tailsft_rebuttal/tasks.py#L229) calls → [`task_dir`](https://github.com/33modeling/tailsft-rebuttal/blob/207b5086a81d9422cafb5f4d68ec130e3b4e860c/src/tailsft_rebuttal/tasks.py#L32)
-  - [L231](https://github.com/33modeling/tailsft-rebuttal/blob/207b5086a81d9422cafb5f4d68ec130e3b4e860c/src/tailsft_rebuttal/tasks.py#L231) calls → [`_start_real`](https://github.com/33modeling/tailsft-rebuttal/blob/207b5086a81d9422cafb5f4d68ec130e3b4e860c/src/tailsft_rebuttal/tasks.py#L120)
+- [`src/tailsft_rebuttal/__main__.py`](https://github.com/33modeling/tailsft-rebuttal/blob/be8bbdfb3c2599ead0442ed087503f3bdc5fec71/src/tailsft_rebuttal/__main__.py)
+  - [L12](https://github.com/33modeling/tailsft-rebuttal/blob/be8bbdfb3c2599ead0442ed087503f3bdc5fec71/src/tailsft_rebuttal/__main__.py#L12) imports → [`src/tailsft_rebuttal/lease.py`](https://github.com/33modeling/tailsft-rebuttal/blob/be8bbdfb3c2599ead0442ed087503f3bdc5fec71/src/tailsft_rebuttal/lease.py)
+  - [L14](https://github.com/33modeling/tailsft-rebuttal/blob/be8bbdfb3c2599ead0442ed087503f3bdc5fec71/src/tailsft_rebuttal/__main__.py#L14) imports → [`src/tailsft_rebuttal/status.py`](https://github.com/33modeling/tailsft-rebuttal/blob/be8bbdfb3c2599ead0442ed087503f3bdc5fec71/src/tailsft_rebuttal/status.py)
+  - [L15](https://github.com/33modeling/tailsft-rebuttal/blob/be8bbdfb3c2599ead0442ed087503f3bdc5fec71/src/tailsft_rebuttal/__main__.py#L15) imports → [`src/tailsft_rebuttal/tasks.py`](https://github.com/33modeling/tailsft-rebuttal/blob/be8bbdfb3c2599ead0442ed087503f3bdc5fec71/src/tailsft_rebuttal/tasks.py)
+- [`src/tailsft_rebuttal/tasks.py`](https://github.com/33modeling/tailsft-rebuttal/blob/be8bbdfb3c2599ead0442ed087503f3bdc5fec71/src/tailsft_rebuttal/tasks.py)
+  - [L150](https://github.com/33modeling/tailsft-rebuttal/blob/be8bbdfb3c2599ead0442ed087503f3bdc5fec71/src/tailsft_rebuttal/tasks.py#L150) imports → [`src/tailsft_rebuttal/children.py`](https://github.com/33modeling/tailsft-rebuttal/blob/be8bbdfb3c2599ead0442ed087503f3bdc5fec71/src/tailsft_rebuttal/children.py)
+  - [L151](https://github.com/33modeling/tailsft-rebuttal/blob/be8bbdfb3c2599ead0442ed087503f3bdc5fec71/src/tailsft_rebuttal/tasks.py#L151) imports → [`src/tailsft_rebuttal/data.py`](https://github.com/33modeling/tailsft-rebuttal/blob/be8bbdfb3c2599ead0442ed087503f3bdc5fec71/src/tailsft_rebuttal/data.py)
+  - [L152](https://github.com/33modeling/tailsft-rebuttal/blob/be8bbdfb3c2599ead0442ed087503f3bdc5fec71/src/tailsft_rebuttal/tasks.py#L152) imports → [`src/tailsft_rebuttal/initce.py`](https://github.com/33modeling/tailsft-rebuttal/blob/be8bbdfb3c2599ead0442ed087503f3bdc5fec71/src/tailsft_rebuttal/initce.py)
+- [`src/tailsft_rebuttal/initce.py`](https://github.com/33modeling/tailsft-rebuttal/blob/be8bbdfb3c2599ead0442ed087503f3bdc5fec71/src/tailsft_rebuttal/initce.py)
+  - [L16](https://github.com/33modeling/tailsft-rebuttal/blob/be8bbdfb3c2599ead0442ed087503f3bdc5fec71/src/tailsft_rebuttal/initce.py#L16) imports → [`src/tailsft_rebuttal/lease.py`](https://github.com/33modeling/tailsft-rebuttal/blob/be8bbdfb3c2599ead0442ed087503f3bdc5fec71/src/tailsft_rebuttal/lease.py)
+  - [L18](https://github.com/33modeling/tailsft-rebuttal/blob/be8bbdfb3c2599ead0442ed087503f3bdc5fec71/src/tailsft_rebuttal/initce.py#L18) imports → [`src/tailsft_rebuttal/resume.py`](https://github.com/33modeling/tailsft-rebuttal/blob/be8bbdfb3c2599ead0442ed087503f3bdc5fec71/src/tailsft_rebuttal/resume.py)
+  - [L75](https://github.com/33modeling/tailsft-rebuttal/blob/be8bbdfb3c2599ead0442ed087503f3bdc5fec71/src/tailsft_rebuttal/initce.py#L75) imports → [`src/tailsft_rebuttal/data.py`](https://github.com/33modeling/tailsft-rebuttal/blob/be8bbdfb3c2599ead0442ed087503f3bdc5fec71/src/tailsft_rebuttal/data.py)
+- [`src/tailsft_rebuttal/tasks.py:228`](https://github.com/33modeling/tailsft-rebuttal/blob/be8bbdfb3c2599ead0442ed087503f3bdc5fec71/src/tailsft_rebuttal/tasks.py#L228) · [`run`](https://github.com/33modeling/tailsft-rebuttal/blob/be8bbdfb3c2599ead0442ed087503f3bdc5fec71/src/tailsft_rebuttal/tasks.py#L228)
+  - [L230](https://github.com/33modeling/tailsft-rebuttal/blob/be8bbdfb3c2599ead0442ed087503f3bdc5fec71/src/tailsft_rebuttal/tasks.py#L230) calls → [`run_example`](https://github.com/33modeling/tailsft-rebuttal/blob/be8bbdfb3c2599ead0442ed087503f3bdc5fec71/src/tailsft_rebuttal/tasks.py#L76)
+  - [L234](https://github.com/33modeling/tailsft-rebuttal/blob/be8bbdfb3c2599ead0442ed087503f3bdc5fec71/src/tailsft_rebuttal/tasks.py#L234) calls → [`task_dir`](https://github.com/33modeling/tailsft-rebuttal/blob/be8bbdfb3c2599ead0442ed087503f3bdc5fec71/src/tailsft_rebuttal/tasks.py#L32)
+  - [L236](https://github.com/33modeling/tailsft-rebuttal/blob/be8bbdfb3c2599ead0442ed087503f3bdc5fec71/src/tailsft_rebuttal/tasks.py#L236) calls → [`_start_real`](https://github.com/33modeling/tailsft-rebuttal/blob/be8bbdfb3c2599ead0442ed087503f3bdc5fec71/src/tailsft_rebuttal/tasks.py#L123)
 
 Related tests
 
-- [`tests/test_fixes.py:14`](https://github.com/33modeling/tailsft-rebuttal/blob/207b5086a81d9422cafb5f4d68ec130e3b4e860c/tests/test_fixes.py#L14) → [`src/tailsft_rebuttal/resume.py`](https://github.com/33modeling/tailsft-rebuttal/blob/207b5086a81d9422cafb5f4d68ec130e3b4e860c/src/tailsft_rebuttal/resume.py)
-- [`tests/test_study.py:25`](https://github.com/33modeling/tailsft-rebuttal/blob/207b5086a81d9422cafb5f4d68ec130e3b4e860c/tests/test_study.py#L25) → [`src/tailsft_rebuttal/resume.py`](https://github.com/33modeling/tailsft-rebuttal/blob/207b5086a81d9422cafb5f4d68ec130e3b4e860c/src/tailsft_rebuttal/resume.py)
+- [`tests/test_fixes.py:14`](https://github.com/33modeling/tailsft-rebuttal/blob/be8bbdfb3c2599ead0442ed087503f3bdc5fec71/tests/test_fixes.py#L14) → [`src/tailsft_rebuttal/resume.py`](https://github.com/33modeling/tailsft-rebuttal/blob/be8bbdfb3c2599ead0442ed087503f3bdc5fec71/src/tailsft_rebuttal/resume.py)
+- [`tests/test_study.py:25`](https://github.com/33modeling/tailsft-rebuttal/blob/be8bbdfb3c2599ead0442ed087503f3bdc5fec71/tests/test_study.py#L25) → [`src/tailsft_rebuttal/resume.py`](https://github.com/33modeling/tailsft-rebuttal/blob/be8bbdfb3c2599ead0442ed087503f3bdc5fec71/src/tailsft_rebuttal/resume.py)
 
 [AGENTS.md](./AGENTS.md)
 
