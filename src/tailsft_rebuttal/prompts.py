@@ -8,6 +8,8 @@ The chat template is configs/olmo3_chat_template.jinja, copied from allenai/Olmo
 The same template is used for every model in this study (training, GRPO, evaluation)."""
 from __future__ import annotations
 
+import hashlib
+import json
 from pathlib import Path
 
 INSTRUCTION = "Present the answer in LaTex format: \\boxed{Your answer}"
@@ -18,12 +20,13 @@ STOP_TOKENS = ("<|endoftext|>", "<|im_end|>")
 
 def stop_token_ids(tokenizer):
     """Ids of STOP_TOKENS that the tokenizer really has (a missing one maps to None or the unknown id, and a None in
-    vLLM's stop_token_ids fails every request). The end-of-text token must be there."""
-    unk = getattr(tokenizer, "unk_token_id", None)
+    vLLM's stop_token_ids fails every request). The end-of-text token must be there. OLMo-3 tokenizers use it as the
+    unknown token too, so the unknown id is a real token when the name asked for is the unknown token itself."""
+    unk, unk_token = getattr(tokenizer, "unk_token_id", None), getattr(tokenizer, "unk_token", None)
     ids = {}
     for t in STOP_TOKENS:
         i = tokenizer.convert_tokens_to_ids(t)
-        if isinstance(i, int) and i >= 0 and (unk is None or i != unk):
+        if isinstance(i, int) and i >= 0 and (unk is None or i != unk or t == str(unk_token)):
             ids[t] = i
     if EOS not in ids:
         raise ValueError(f"tokenizer has no {EOS} token")
@@ -36,6 +39,11 @@ def user_message(problem):
 
 def chat_template():
     return TEMPLATE_FILE.read_text()
+
+
+def fingerprint():
+    """Changes when the prompt format changes (instruction, separator, chat template, end and stop tokens)."""
+    return hashlib.sha256(json.dumps([user_message("problem"), chat_template(), EOS, STOP_TOKENS]).encode()).hexdigest()[:16]
 
 
 def prompt_text(tokenizer, user):

@@ -56,6 +56,8 @@ bash scripts/run.sh retry-failed    # after fixing a cause
 - Code: this checkout. Results, models, caches: `/group-volume/<user>/tailsft-rebuttal` (`.cluster_env.local.sh` changes it).
 - Queue order: data, pilot (100 samples of a released OLMo-3 instruct model; stops everything when fewer than 80% carry
   a boxed answer), base-model loss, SFT seed by seed with evaluations, learning-rate runs, GRPO with evaluations.
+- `run.sh` again on a node whose worker still runs (for example after an SSH drop) follows that worker's log; it does not
+  start a second one, and Ctrl-C stops the worker as usual.
 - Stop with Ctrl-C: the running task saves (SFT checkpoint, generated rows, verl checkpoint) and any node resumes it.
 
 ## Tests (this PC, CPU, no model download)

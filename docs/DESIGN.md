@@ -53,6 +53,15 @@ and last checkpoints evaluated on MATH-500 and AIME; every exported checkpoint (
   weights (FSDP2).
 - GRPO values the paper does not give are verl defaults: clip 0.2, token-mean loss, wd 0.01, no warmup; validation
   group n = 4 at T 1.0; checkpoints every 18 steps (the paper: "periodically").
+- GRPO forward passes (changed 2026-12-25, before any run): attention sdpa, padding kept, 4 rows per GPU and pass
+  (`micro_batch_per_gpu`), in place of `tokens_per_gpu` 24576 with verl's dynamic batches. Reason: verl's default
+  attention and its padding removal both need flash-attn, which is not installed, and dynamic batches count tokens
+  without padding, so about 32 rows padded to 4,608 positions went into one pass (estimated above 80 GB). verl takes the
+  token mean inside each pass and averages the passes by rows, so the pass size is part of the objective; it is the
+  same in every arm. Batch, mini-batch, n, learning rate, epochs, seeds and checkpoints are unchanged.
+- Family decision (clarified 2026-12-25, before any run): "equivalent" for H1, H1b and H2 in the report is the
+  Holm-adjusted TOST p < 0.05, as registered; the unadjusted 90%-interval answer is printed as `equivalent_unadjusted`.
+  A test of the family that has no inputs yet counts as p = 1.
 - Prompt separator "\n\n" before the instruction, as in the saumyamalik/omega-500 messages.
 
 ## Hypotheses and analysis
@@ -84,4 +93,5 @@ per node; each task uses all GPUs of the node. Nodes whose driver CUDA is below 
 ## Not verified on this PC
 No model is downloaded here. The FSDP2 path (CUDA, 8 ranks), vLLM generation and the verl run are exercised only on
 the cluster; the CPU tests run the same SFT step, save and resume code on one CPU rank with a tiny random model, and
-the evaluation task with a stand-in generator.
+the evaluation task with a stand-in generator. The GRPO settings were composed against the config files of verl 0.6.1
+and the package list was resolved on 2026-12-25; the memory use of the GRPO passes is an estimate.

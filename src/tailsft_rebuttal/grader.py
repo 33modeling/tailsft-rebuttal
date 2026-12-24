@@ -74,6 +74,17 @@ def is_correct(gold, text):
         return False
 
 
+def version():
+    """Changes when this file or math-verify changes: saved scores of another version are computed again."""
+    import hashlib
+    from importlib import metadata
+    try:
+        mv = metadata.version("math-verify")
+    except metadata.PackageNotFoundError:
+        mv = "none"
+    return hashlib.sha256(Path(__file__).read_bytes() + mv.encode()).hexdigest()[:16]
+
+
 TEST_SLEEP = "__test_sleep__"   # tests only: a gold answer that makes the check hang
 
 

@@ -3,7 +3,7 @@
 # 막는 사고: 1dc280c·V8-083/088(경로·권한), 5eb46ed·c7b7cd5(HF 대기), 9월 stale export(셸에 남은 옛 변수가 고정 경로를 덮음),
 # venv python 을 잃음(심볼릭 링크를 풀어 기본 python 으로 실행), vLLM AF_UNIX 소켓 경로 108바이트 초과, 64~256코어 노드 스레드 폭주.
 #  - 경로는 여기서 **무조건** 정한다(`${X:-기본}` 금지). 바꾸려면 checkout 루트의 `.cluster_env.local.sh`(git 에 넣지 않음)에
-#    GV, WORK, PY, ALLOW_ANY_WORK, CODE 를 적는다 — 파일로만 바꾼다.
+#    GV, WORK, PY, ALLOW_ANY_WORK, NODE_LOCK, CODE 를 적는다 — 파일로만 바꾼다.
 #  - 결과·캐시·venv·로그는 $WORK=/group-volume/<user>/tailsft-rebuttal, HOME·TMPDIR·캐시는 $WORK/runtime/<user>/<host>.
 #  - 소켓만 짧은 노드 로컬 폴더(/tmp/sp-<uid>-<pid>)에: TMPDIR 은 group-volume 에 두되(홈 쓰기 제약) 소켓 경로는 108바이트 아래로.
 GV=/group-volume
@@ -15,6 +15,7 @@ fi
 WORK=$GV/$PROJ_USER/tailsft-rebuttal
 PY=$WORK/.venv/bin/python          # venv 의 bin/python 을 그대로 부른다(readlink -f·realpath 로 풀지 않는다)
 ALLOW_ANY_WORK=0
+NODE_LOCK=/tmp/sp-$(id -u)-worker.lock   # 노드에 worker 하나(node_lock.py). 노드 로컬: hostname 이 겹치거나 바뀌어도 맞다
 CODE=$(git -c safe.directory='*' -C "$REPO" rev-parse --short HEAD 2>/dev/null || echo unknown)
 if [ -f "$REPO/.cluster_env.local.sh" ]; then . "$REPO/.cluster_env.local.sh"; fi
 case "$WORK" in
@@ -35,7 +36,7 @@ export HF_HUB_DISABLE_TELEMETRY=1 PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 # vLLM: no FlashInfer (its kernels JIT-compile with nvcc, missing on some nodes: PIV-752e129); Ray sockets in a short
 # node-local folder (AF_UNIX 108-byte limit: PIV-04f604c)
 export VLLM_USE_FLASHINFER_SAMPLER=0 VLLM_ATTENTION_BACKEND=FLASH_ATTN RAY_TMPDIR=/tmp/sp-$(id -u)-ray
-export PYTHONPATH=$REPO/src TAILSFT_REBUTTAL_WORK=$WORK TAILSFT_REBUTTAL_CODE=$CODE
+export PYTHONPATH=$REPO/src TAILSFT_REBUTTAL_WORK=$WORK TAILSFT_REBUTTAL_CODE=$CODE TAILSFT_REBUTTAL_NODE_LOCK=$NODE_LOCK
 echo "paths: WORK=$WORK PY=$PY HF_HOME=$HF_HOME TMPDIR=$TMPDIR SOCK=$TAILSFT_REBUTTAL_SOCK_DIR CODE=$CODE" >&2
 if [ -L "$REPO/runs" ]; then
   [ "$(readlink -f "$REPO/runs")" = "$(readlink -f "$WORK/runs")" ] || ln -sfn "$WORK/runs" "$REPO/runs"

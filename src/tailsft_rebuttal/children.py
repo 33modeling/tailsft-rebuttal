@@ -14,9 +14,11 @@ import subprocess
 import time
 from pathlib import Path
 
+from . import lease
 from .resume import Interrupted
 
 INTERRUPTED = 75
+LEASE_CHECK = 10.0   # seconds between looks at who owns the task while children run
 
 
 def stop_file(folder):
@@ -77,7 +79,8 @@ def tail(path, n=3000):
 
 def run(jobs, folder, *, grace=1200, poll=5.0, on_poll=None):
     """jobs: [(name, argv, env)]. Runs them together, each in its own process group, logs in folder/logs/<name>.log.
-    Raises Interrupted when stopped (or a child exits 75), RuntimeError when a child fails."""
+    Raises Interrupted when stopped (or a child exits 75), RuntimeError when a child fails. When another worker took the
+    task (lease.LeaseLost) the children are ended at once, without a save: the new owner writes the same files."""
     folder = Path(folder)
     (folder / "logs").mkdir(parents=True, exist_ok=True)
     procs = []
@@ -85,11 +88,12 @@ def run(jobs, folder, *, grace=1200, poll=5.0, on_poll=None):
         log = open(folder / "logs" / f"{name}.log", "ab")
         log.write(f"\n=== start {time.strftime('%Y-%m-%d %H:%M:%S')} {' '.join(map(str, argv))}\n".encode())
         log.flush()
-        procs.append((name, subprocess.Popen(list(map(str, argv)), env=env, stdout=log, stderr=subprocess.STDOUT,
+        procs.append((name, subprocess.Popen(list(map(str, argv)), env={**env, **lease.handle()}, stdout=log, stderr=subprocess.STDOUT,
                                              start_new_session=True), log))
     stop_seen = None
     try:
         while True:
+            lease.check()            # before anything is written: the STOP file belongs to the task's owner
             alive = [p for _, p, _ in procs if p.poll() is None]
             failed = [(n, p.returncode) for n, p, _ in procs if p.poll() not in (None, 0, INTERRUPTED)]
             if failed and alive and stop_seen is None:
@@ -108,7 +112,10 @@ def run(jobs, folder, *, grace=1200, poll=5.0, on_poll=None):
                             pass
             if on_poll:
                 on_poll()
-            time.sleep(poll)
+            until = time.monotonic() + poll
+            while time.monotonic() < until:
+                time.sleep(min(LEASE_CHECK, max(0.0, until - time.monotonic())))
+                lease.check()
     finally:
         for _, p, log in procs:
             if p.poll() is None:

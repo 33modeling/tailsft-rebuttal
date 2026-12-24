@@ -4,6 +4,7 @@ mem:feedback-no-local-model-smoke(이 PC 에서 모델 받기 금지). POLICY R7
 huggingface_hub 는 실제로 받을 때만 import 한다(시험은 이 경로를 부르지 않는다)."""
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 
@@ -24,6 +25,20 @@ def local_dir(name):
     return None
 
 
+def missing_weights(folder):
+    """모델 폴더에 없는 가중치 파일 이름들(다 있으면 빈 목록). huggingface_hub 0.36 snapshot_download 는 서버에 닿지 못하면 파일이
+    다 있는지 보지 않고 있던 snapshot 폴더를 돌려준다(prep 이 json·txt 만 받아 둔 폴더도)."""
+    folder = Path(folder)
+    for single in ("model.safetensors", "pytorch_model.bin"):
+        if (folder / single).is_file():
+            return []
+        index = folder / f"{single}.index.json"
+        if index.is_file():
+            names = sorted(set(json.loads(index.read_text())["weight_map"].values()))
+            return [n for n in names if not (folder / n).is_file()]
+    return ["model.safetensors"]
+
+
 def resolve(name, revision=None, download=None, allow_patterns=None):
     """모델 폴더 경로. 공유 폴더에 없을 때만 download(name, revision, endpoint) 를 미러 순서대로 부른다."""
     found = local_dir(name)
@@ -33,7 +48,11 @@ def resolve(name, revision=None, download=None, allow_patterns=None):
     errors = []
     for endpoint in os.environ.get(f"{PREFIX}_HF_ENDPOINTS", "https://hf-mirror.com https://huggingface.co").split():
         try:
-            return Path(download(name, revision, endpoint, allow_patterns) if allow_patterns else download(name, revision, endpoint))
+            path = Path(download(name, revision, endpoint, allow_patterns) if allow_patterns else download(name, revision, endpoint))
+            missing = [] if allow_patterns else missing_weights(path)
+            if not missing:
+                return path
+            errors.append(f"{endpoint}: {path} lacks {', '.join(missing[:3])} ({len(missing)} weight files)")
         except Exception as e:  # 다음 미러로
             errors.append(f"{endpoint}: {e}")
     raise RuntimeError(f"cannot get {name}: " + "; ".join(errors))

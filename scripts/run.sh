@@ -2,7 +2,8 @@
 # tailsft-rebuttal on 스페이스(H100) nodes. Same commands on every node and for every new experiment (no "run.sh v4"):
 #   bash scripts/run.sh                  setup once (shared lock), node check, then one worker for all GPUs of this node until
 #                                        the queue is done, then the report. Ctrl-C releases this node's tasks; any node
-#                                        or a restart resumes them from their last save.
+#                                        or a restart resumes them from their last save. When this node already has a
+#                                        worker (after an SSH drop), nothing new is started: the screen follows that one.
 #   bash scripts/run.sh status [--full]  needs attention, tasks with moving numbers and starts, summary box last (KST)
 #   bash scripts/run.sh report           one text file; prints its path
 #   bash scripts/run.sh retry-failed     a person, after fixing the cause: clear every failure record
@@ -45,23 +46,39 @@ gpus() {
 # Worker output goes only to its log file; the screen follows it (tail --pid), so an SSH drop does not kill a worker.
 # A worker takes a task lease before it touches its GPU; no GPU keep-alive jobs next to training.
 PIDS=()
+TAIL=
+alive() { kill -0 "$1" 2>/dev/null && ! grep -q '^State:[[:space:]]*Z' "/proc/$1/status" 2>/dev/null; }
+end_tail() { sleep 1; [ -z "$TAIL" ] || kill "$TAIL" 2>/dev/null || true; TAIL=; }
 stop_workers() {
   trap - INT TERM
   log "stopping workers on this node (tasks are released and resume from their last save)"
   for pid in "${PIDS[@]:-}"; do [ -n "$pid" ] && kill -TERM "$pid" 2>/dev/null || true; done
-  wait 2>/dev/null || true; exit 130
+  for pid in "${PIDS[@]:-}"; do while [ -n "$pid" ] && alive "$pid"; do sleep 1; done; done   # also a worker of an earlier run.sh
+  end_tail; exit 130
+}
+node_worker() { [ -x "$PY" ] && "$PY" -m tailsft_rebuttal --work "$WORK" node-worker; }   # "<pid> <log>" of this node's worker
+follow_worker() {   # pid, log: a worker started by an earlier run.sh (its SSH session is gone, the worker is not)
+  [ "$1" -gt 1 ] || { echo "another worker is starting on $HOST; run this again" >&2; exit 1; }
+  log "a worker already runs on this node (pid $1); no second one is started. Following $2 (Ctrl-C stops that worker)"
+  PIDS=("$1")
+  trap stop_workers INT TERM
+  ( trap '' INT; exec tail -n 20 -F "$2" 2>/dev/null ) & TAIL=$!
+  while alive "$1"; do sleep 2 || true; done
+  end_tail; trap - INT TERM
 }
 run_workers() {   # one worker per node: every task uses all GPUs of the node (torchrun, one vLLM per GPU, verl)
-  local logf start rc=0
+  local logf start rc=0 other
   gpus >/dev/null
   logf=$WORK/logs/queue-$HOST.log; start=$(stat -c %s "$logf" 2>/dev/null || echo 0)
   trap stop_workers INT TERM
-  ( exec setsid nice -n 5 "$PY" -m tailsft_rebuttal --work "$WORK" worker --wait ) >>"$logf" 2>&1 &
+  ( export TAILSFT_REBUTTAL_WORKER_LOG=$logf; exec setsid nice -n 5 "$PY" -m tailsft_rebuttal --work "$WORK" worker --wait ) >>"$logf" 2>&1 &
   PIDS+=($!)
-  ( trap '' INT; tail -c +$((start + 1)) -F --pid="$!" "$logf" 2>/dev/null ) &
+  ( trap '' INT; exec tail -c +$((start + 1)) -F --pid="$!" "$logf" 2>/dev/null ) & TAIL=$!
   log "worker started (all GPUs: $(gpus)); log: $logf; task logs: $WORK/runs/<task>/logs/"
   for pid in "${PIDS[@]}"; do wait "$pid" || rc=$?; done
-  trap - INT TERM; return $rc
+  end_tail; trap - INT TERM
+  if [ "$rc" = 3 ] && other=$(node_worker); then follow_worker $other; rc=0; fi   # two run.sh started at the same moment
+  return $rc
 }
 
 report() { local out; out=$WORK/logs/report-$HOST-$(date +%Y%m%d-%H%M%S).txt; py report --out "$out" >/dev/null; echo "$out"; }
@@ -73,10 +90,14 @@ case "$ACTION" in
   all)
     [ $# -le 1 ] || { echo "usage: bash scripts/run.sh [status [--full] | report | retry-failed]" >&2; exit 2; }
     gpus >/dev/null
-    setup
-    "$PY" -m tailsft_rebuttal.node_check   # tools, driver vs torch CUDA, socket path length, thread limits, heavy imports
-    run_workers || true
+    if running=$(node_worker); then   # before setup: pip must not change the venv under a running worker
+      follow_worker $running
+    else
+      setup
+      "$PY" -m tailsft_rebuttal.node_check   # tools, driver vs torch CUDA, socket path length, thread limits, heavy imports
+      run_workers || true
+    fi
     py status
     log "report: $(report)" ;;
-  *) sed -n '2,8p' "$0"; exit 2 ;;
+  *) sed -n '2,9p' "$0"; exit 2 ;;
 esac

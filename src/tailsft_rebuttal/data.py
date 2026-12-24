@@ -22,7 +22,7 @@ import numpy as np
 
 from . import prompts
 from .grader import parse_answer
-from .resume import write_json
+from .resume import read_json, write_json
 
 BASE_MODEL = ("allenai/Olmo-3-1025-7B", "a81bae42db3975be1671e27b9c9a56da1a9f980f")
 PILOT_MODEL = ("allenai/Olmo-3-7B-Instruct-SFT", "e1452fc572d51966ff4aaeb25118b891eb93e549")
@@ -166,6 +166,12 @@ def eval_sets(math500, aime, omega):
     return out
 
 
+def prompts_changed(work):
+    """True when $WORK/data was built with another prompt format than the code now has (False without data)."""
+    done = read_json(data_dir(work) / "DONE.json")
+    return bool(done) and done.get("prompts") != prompts.fingerprint()
+
+
 def tokenize_examples(tokenizer, rows, batch=2048):
     """Flat int32 token array, int64 offsets, int32 prompt lengths (loss starts at prompt length)."""
     ids, offsets, plen = [], [0], []
@@ -243,5 +249,6 @@ def prep(work, log=print):
     if sizes != {"m500": 500, "aime": 120, "omega": 500, "m500_level5": 134}:
         raise RuntimeError(f"evaluation sets differ from the paper's sizes: {sizes}")
     digest = {f.name: hashlib.sha256(f.read_bytes()).hexdigest() for f in sorted((d / "eval").glob("*.jsonl"))}
-    write_json(d / "DONE.json", {"omi": counts, "grpo": gcounts, "eval": sizes, "eval_sha256": digest})
+    write_json(d / "DONE.json", {"omi": counts, "grpo": gcounts, "eval": sizes, "eval_sha256": digest,
+                                "prompts": prompts.fingerprint()})
     return counts

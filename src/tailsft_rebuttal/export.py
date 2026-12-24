@@ -6,7 +6,7 @@ import json
 import shutil
 from pathlib import Path
 
-from . import prompts
+from . import lease, prompts
 from .resume import write_json
 
 COPY = ("config.json", "generation_config.json", "tokenizer.json", "tokenizer_config.json", "special_tokens_map.json",
@@ -51,6 +51,7 @@ def write_hf(state_dict, out, source_dir, info, dtype="bfloat16"):
         d = json.loads(tc.read_text())
         d["chat_template"] = prompts.chat_template()
         tc.write_text(json.dumps(d, indent=1))
+    lease.check()                    # writing the shards takes minutes
     shutil.rmtree(out, ignore_errors=True)
     tmp.rename(out)
     write_json(out / "EXPORT.json", info)

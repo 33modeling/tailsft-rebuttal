@@ -5,7 +5,8 @@ Primary metric: the mean of MATH-500 Level-5 and AIME 2022-2025 pass@16 (the two
 Differences between arms are paired by training seed (the same seed gives the same data order in every arm) and by
 problem; the bootstrap resamples training seeds and problems (problems of each benchmark separately).
 TOST: equivalent when the 90% interval lies inside (-margin, +margin); its p-value is the larger of the two
-one-sided bootstrap p-values."""
+one-sided bootstrap p-values. H1_random, H1b_current and H2_fewer_examples are one family: their "equivalent" is the
+Holm-adjusted p-value < 0.05, and the unadjusted 90%-interval answer is kept as "equivalent_unadjusted"."""
 from __future__ import annotations
 
 import json
@@ -17,6 +18,7 @@ import numpy as np
 from . import passk, study
 from .resume import read_json, read_lines
 
+FAMILY, ALPHA = ("H1_random", "H1b_current", "H2_fewer_examples"), 0.05
 PRIMARY = (("m500", "L5"), ("aime", "all"))
 
 
@@ -101,6 +103,16 @@ def holm(ps):
     return adj
 
 
+def decide_family(out):
+    """Holm over the registered family of three. A test without its inputs counts as p = 1, so an early report never
+    adjusts for fewer than three tests."""
+    adjusted = holm([out[k]["p_tost"] if k in out else 1.0 for k in FAMILY])
+    for k, p in zip(FAMILY, adjusted):
+        if k in out:
+            out[k].update(equivalent_unadjusted=out[k]["equivalent"], p_tost_holm=p, equivalent=bool(p < ALPHA),
+                          family_complete=all(x in out for x in FAMILY))
+
+
 def interp_at(xs, ys, x):
     """Linear interpolation of y at x over points sorted by xs; None outside the range."""
     pts = sorted(zip(xs, ys))
@@ -130,9 +142,7 @@ def tests(work, runs, cfg, prereg):
     for name, other in (("H1_random", rand), ("H1b_current", cur), ("H2_fewer_examples", few)):
         if tail and other:
             out[name] = summarize_diff(*boot_diff(tail, other), margin=m)
-    fam = [k for k in ("H1_random", "H1b_current", "H2_fewer_examples") if k in out]
-    for k, p in zip(fam, holm([out[k]["p_tost"] for k in fam])):
-        out[k]["p_tost_holm"] = p
+    decide_family(out)
     # H3: learning rate (one seed, descriptive)
     h3 = {}
     for x in st["lr_grid"] + [lr]:

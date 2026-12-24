@@ -11,7 +11,11 @@ vllm==0.11.0
 verl==0.6.1
 transformers==4.57.1
 tensordict==0.10.0
-math-verify[antlr4_13_2]==0.9.0
+# hydra-core 1.3.2·omegaconf 2.3.0(verl 이 읽음)은 antlr4 runtime 4.9.* 만 받는다. math-verify 를 4.13.2 로 묶으면 pip 이 hydra-core 를
+# 0.11.3 으로 내려 verl.trainer.main_ppo 가 죽는다(12-25 uv pip compile 로 확인).
+hydra-core==1.3.2
+omegaconf==2.3.0
+math-verify[antlr4_9_3]==0.9.0
 safetensors>=0.4.5
 pyarrow>=19.0
 pandas>=2.2

@@ -20,8 +20,8 @@
           "weight_decay": 0.1, "betas": [0.9, 0.95], "eps": 1e-08, "clip": 1.0, "ckpt_minutes": 45},
   "grpo_arms": ["std", "tail", "rand"],
   "grpo": {"batch": 128, "mini_batch": 128, "n": 4, "lr": 2e-05, "epochs": 3, "prompt_len": 512, "response_len": 4096,
-           "save_freq": 18, "tokens_per_gpu": 24576, "expected_steps": 267}
+           "save_freq": 18, "micro_batch_per_gpu": 4, "expected_steps": 267}
  },
- "heavy_imports": ["vllm", "verl", "math_verify", "pyarrow", "safetensors"],
+ "heavy_imports": ["vllm", "verl.trainer.main_ppo", "math_verify", "pyarrow", "safetensors"],
  "_heavy_imports": "imported by node_check at start so a missing package stops the node before any task"
 }

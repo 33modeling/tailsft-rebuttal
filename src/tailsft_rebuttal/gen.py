@@ -1,9 +1,10 @@
 """One generator child per GPU: python -m tailsft_rebuttal.gen --spec <json> --shard i --of G.
 
-spec: {"models": [{"key", "path"}], "rows": [{"key", "pid", "seed", "user"}], "sampling": {...}, "out_dir", "folder"}.
+spec: {"models": [{"key", "path", "setting"}], "rows": [{"key", "pid", "seed", "user"}], "sampling": {...}, "out_dir", "folder"}.
 Rows of this shard: index % G == i. Results are appended per chunk to out_dir/<model key>/shard-<i>.jsonl
 (one line = one (pid, seed) with all n samples, raw text kept); a restart skips saved rows. Between chunks the
-child checks the task's STOP file and exits 75 after saving. vLLM is imported here only (never in tests)."""
+child checks the task's STOP file and exits 75 after saving. vLLM is imported here only (never in tests).
+A row counts as saved only when it was made under the model's current "setting" (evaluate.setting)."""
 from __future__ import annotations
 
 import argparse
@@ -14,7 +15,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import prompts
+from . import lease, prompts
 from .children import INTERRUPTED, should_stop
 from .resume import append, read_lines
 
@@ -71,8 +72,8 @@ def shard_rows(rows, shard, of):
     return [r for k, r in enumerate(rows) if k % of == shard]
 
 
-def todo(rows, done):
-    have = {(r["pid"], r["seed"]) for r in done}
+def todo(rows, done, setting=None):
+    have = {(r["pid"], r["seed"]) for r in done if r.get("setting") == setting}
     return [r for r in rows if (r["pid"], r["seed"]) not in have]
 
 
@@ -87,7 +88,7 @@ def main(argv=None):
     mine = shard_rows(spec["rows"], a.shard, a.of)
     for model in spec["models"]:
         out = Path(spec["out_dir"]) / model["key"] / f"shard-{a.shard}.jsonl"
-        left = todo(mine, read_lines(out))
+        left = todo(mine, read_lines(out), model.get("setting"))
         print(f"shard {a.shard}/{a.of} model {model['key']}: {len(left)} of {len(mine)} rows left", flush=True)
         if not left:
             continue
@@ -117,7 +118,8 @@ def main(argv=None):
                                              max_tokens=min(sp["max_tokens"], room), seed=request_seed(r["seed"], r["pid"]),
                                              stop_token_ids=stop_ids, skip_special_tokens=True))
             outs = llm.generate([TokensPrompt(prompt_token_ids=p) for p in ids], params, use_tqdm=False)
-            append(out, [{"pid": r["pid"], "seed": r["seed"], "prompt_tokens": len(p),
+            lease.check()
+            append(out, [{"pid": r["pid"], "seed": r["seed"], "setting": model.get("setting"), "prompt_tokens": len(p),
                           "texts": [c.text for c in o.outputs], "finish": [c.finish_reason for c in o.outputs],
                           "ntok": [len(c.token_ids) for c in o.outputs]} for r, p, o in zip(part, ids, outs)])
             print(f"shard {a.shard} model {model['key']}: {s + len(part)}/{len(left)}", flush=True)

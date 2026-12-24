@@ -3,15 +3,18 @@ summarize. Protocols (arXiv 2608.25756, Appendix D.1.2 "Evaluation protocol", D.
 
 Model keys: base | pilot | sft:<run> | sft:<run>@<fraction> | grpo:<run>@sel | grpo:<run>@last | grpo:<run>@all
 (every exported GRPO checkpoint, for the training curves). Rows = (problem, evaluation seed); a row holds all n
-samples. Generation is resumable per row; grading is redone from the saved raw text when needed."""
+samples. Generation is resumable per row; grading is redone from the saved raw text when needed.
+A saved row is used again only when it was made under the same setting (prompts, sampling, model), and a saved score only
+when the same grader made it; older rows stay in the files and are not read."""
 from __future__ import annotations
 
+import hashlib
 import json
 import sys
 import time
 from pathlib import Path
 
-from . import children, gate, passk, study
+from . import children, gate, grader, lease, passk, prompts, study
 from .grader import grade_many, parse_answer
 from .resume import append, read_json, read_lines, write_json
 
@@ -41,7 +44,7 @@ def resolve_models(work, runs, key):
             raise RuntimeError(f"{key}: no exported model at {path}")
         return [(name, str(path))]
     if kind == "grpo":
-        done = read_json(Path(runs) / "grpo" / run / "COMPLETE.json")
+        done = (read_json(Path(runs) / "grpo" / run / "COMPLETE.json") or {}).get("result")   # written by tasks.run
         if not done:
             raise RuntimeError(f"{key}: GRPO run {run} has not finished")
         steps = {"sel": [done["selected_step"]], "last": [done["last_step"]], "all": done["exported_steps"]}[at]
@@ -74,13 +77,26 @@ def sampling(task):
     return b
 
 
-def saved(out_dir, key):
+def setting(key, path, rows, b):
+    """Hash of everything that decides the answers of one model in this task: the user messages, the prompt format, the
+    sampling protocol and the model (its export record, or the pinned hub revision)."""
+    from .data import BASE_MODEL, PILOT_MODEL
+    export = Path(path) / "EXPORT.json"
+    model = {"base": list(BASE_MODEL), "pilot": list(PILOT_MODEL)}.get(key) or [key, export.read_text()]
+    what = [model, prompts.fingerprint(), [[r["pid"], r["seed"], r["user"]] for r in rows],
+            {k: v for k, v in b.items() if k != "chunk_requests"}]
+    return hashlib.sha256(json.dumps(what, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def saved(out_dir, key, made_under):
     rows = []
     for f in sorted((Path(out_dir) / key).glob("shard-*.jsonl")):
         rows += read_lines(f)
     seen, out = set(), []
     for r in rows:
         k = (r["pid"], r["seed"])
+        if r.get("setting") != made_under:
+            continue
         if k not in seen:
             seen.add(k)
             out.append(r)
@@ -103,20 +119,28 @@ def summarize(scored, probs, b):
 def run(work, runs, task, code, progress):
     folder = Path(runs) / task["id"]
     b = sampling(task)
+    from . import data
+    if data.prompts_changed(work):
+        if not task.get("gate"):
+            raise RuntimeError("the prompt format changed after the data was built and the pilot passed: rows of two "
+                               "formats must not be mixed; use the code version of this WORK, or a new WORK")
+        # Every other reader of $WORK/data waits for the pilot, so the pilot can rebuild it after a prompt fix.
+        data.prep(work, log=lambda m: print(m, flush=True))
     probs = problems(work, task["bench"])
     gold = {p["pid"]: p["gold"] for p in probs}
     rows = [{"pid": p["pid"], "seed": s, "user": p["user"]} for s in b["seeds"] for p in probs]
     models = resolve_models(work, runs, task["model"])
     out_dir = folder / "gen"
     total = len(rows) * len(models)
-    count = lambda: sum(len(saved(out_dir, k)) for k, _ in models)
+    made = {k: setting(k, p, rows, b) for k, p in models}
+    count = lambda: sum(len(saved(out_dir, k, made[k])) for k, _ in models)
     progress(total=total, done=count())
     with children.StopOnSignal(folder):
         for key, path in models:
-            if len(saved(out_dir, key)) >= len(rows):
+            if len(saved(out_dir, key, made[key])) >= len(rows):
                 continue
             spec = folder / f"spec-{key}.json"
-            write_json(spec, {"models": [{"key": key, "path": path}], "rows": rows, "sampling": b,
+            write_json(spec, {"models": [{"key": key, "path": path, "setting": made[key]}], "rows": rows, "sampling": b,
                               "out_dir": str(out_dir), "folder": str(folder)})
             gpus = children.gpu_ids()
             if not gpus:
@@ -128,19 +152,20 @@ def run(work, runs, task, code, progress):
     progress(total=total, done=count())
     results = {}
     for key, _ in models:
-        gens = saved(out_dir, key)
+        gens = saved(out_dir, key, made[key])
         if len(gens) < len(rows):
             raise RuntimeError(f"{task['id']} {key}: {len(gens)} of {len(rows)} rows generated")
         scored_path = folder / "scored" / f"{key}.jsonl"
-        scored = read_lines(scored_path)
+        scored = [r for r in read_lines(scored_path) if (r.get("setting"), r.get("grader")) == (made[key], grader.version())]
         if len(scored) < len(gens):
             pairs = [(gold[r["pid"]], t) for r in gens for t in r["texts"]]
             log = lambda i, pr: append(folder / "verify-timeouts.jsonl", [{"at": time.time(), "model": key, "gold": pr[0], "tail": pr[1][-400:]}])
             ok = grade_many(pairs, on_timeout=log)
+            lease.check()
             scored, k = [], 0
             for r in gens:
                 n = len(r["texts"])
-                scored.append({**r, "correct": ok[k:k + n]}); k += n
+                scored.append({**r, "correct": ok[k:k + n], "grader": grader.version()}); k += n
             scored_path.unlink(missing_ok=True)
             append(scored_path, scored)
         results[key] = summarize(scored, probs, b)
@@ -149,5 +174,6 @@ def run(work, runs, task, code, progress):
             stop = gate.early_stop(flat, task["gate"]["min_ok"])
             if stop or results[key]["boxed_rate"] < task["gate"]["min_ok"]:
                 raise gate.GateStop(stop or f"boxed answer in {results[key]['boxed_rate']:.1%} of pilot samples < {task['gate']['min_ok']:.0%}")
+    lease.check()
     write_json(folder / "summary.json", {"task": task, "sampling": b, "models": results, "code": code})
     return results

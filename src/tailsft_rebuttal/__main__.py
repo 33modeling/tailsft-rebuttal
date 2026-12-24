@@ -1,4 +1,5 @@
-"""python -m tailsft_rebuttal --work <WORK> worker [--wait] | status [--full] | report --out <file> | retry-failed"""
+"""python -m tailsft_rebuttal --work <WORK> worker [--wait] | status [--full] | report --out <file> | retry-failed
+node-worker (used by run.sh): prints "<pid> <log file>" of the worker running on this node, exit 1 when there is none."""
 from __future__ import annotations
 
 import argparse
@@ -8,10 +9,12 @@ import time
 import traceback
 from pathlib import Path
 
+from . import lease as L
+from . import node_lock
 from . import status as S
 from . import tasks as T
 from .gate import GateStop
-from .lease import Leases
+from .lease import LeaseLost, Leases
 from .resume import Interrupted
 
 PREFIX = "TAILSFT_REBUTTAL"
@@ -28,7 +31,13 @@ def main(argv=None):
     s = sub.add_parser("status"); s.add_argument("--full", action="store_true")
     r = sub.add_parser("report"); r.add_argument("--out", required=True)
     sub.add_parser("retry-failed")
+    sub.add_parser("node-worker")
     a = ap.parse_args(argv)
+    if a.cmd == "node-worker":
+        found = node_lock.holder()
+        if found:
+            print(found["pid"], found["log"])
+        return 0 if found else 1
     runs = Path(a.work) / "runs"
     cfg = T.load_config(a.config)
     if (runs / "SMOKE.json").exists():
@@ -66,6 +75,9 @@ def main(argv=None):
     elif a.cmd == "retry-failed":
         print(f"cleared {leases.retry_failed()} failure records")
     else:
+        if not node_lock.take():     # 이 노드의 GPU 는 이미 다른 worker 가 쓴다: 겹쳐 돌면 서로 메모리 부족으로 죽는다
+            print(f"a worker already runs on this node: {node_lock.holder()}", flush=True)
+            return node_lock.BUSY
         return worker(runs, cfg, leases, a.wait)
     return 0
 
@@ -97,23 +109,32 @@ def _worker(runs, cfg, leases, wait):
             if lease is None:
                 continue
             ran = True
+            L.set_current(lease)
             print(f"{time.strftime('%H:%M:%S')} {leases.worker} start {t['id']}", flush=True)
             try:
                 T.run(runs, t, leases.code)
                 print(f"{time.strftime('%H:%M:%S')} done {t['id']}", flush=True)
                 row.clear()
+            except LeaseLost as e:            # 새 주인이 이어서 한다: 실패도 완료도 적지 않는다
+                print(f"lost {t['id']} ({e}); stopped here without saving", flush=True)
             except Interrupted as e:          # 멈춤: 실패로 세지 않고 lease 만 놓는다
                 print(f"interrupted {t['id']} ({e}); saved, released", flush=True)
                 lease.release()
                 return 130
             except GateStop as e:
+                if lease.lost():
+                    continue
                 leases.record_failure(t["id"], f"GateStop: {e}")
                 print(f"STOP {t['id']}: {e}", flush=True)
             except Exception:
+                if lease.lost():              # 빼앗긴 뒤의 오류는 이 작업의 실패가 아니다
+                    print(f"lost {t['id']}; stopped here", flush=True)
+                    continue
                 leases.record_failure(t["id"], traceback.format_exc())
                 traceback.print_exc()
                 row[t["id"]] = t["kind"]
             finally:
+                L.set_current(None)
                 lease.release()
             if len(row) >= BROKEN_AFTER:
                 print(f"NODE STOPPED {leases.worker}: {len(row)} different tasks failed in a row and none finished in "

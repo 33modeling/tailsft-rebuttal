@@ -13,6 +13,7 @@ from pathlib import Path
 
 import numpy as np
 
+from . import lease
 from .children import INTERRUPTED, should_stop
 from .resume import append, read_lines
 
@@ -96,6 +97,7 @@ def main(argv=None):
             s, c = example_ce(logits, lab.to(dev))
         pending += [{"i": int(i), "ce": float(x) / max(1, int(y)), "n": int(y)} for i, x, y in zip(b, s.tolist(), c.tolist())]
         if len(pending) >= 2000:
+            lease.check()
             append(out, pending); pending = []
             print(f"shard {a.shard}: batch {n}", flush=True)
     append(out, pending)

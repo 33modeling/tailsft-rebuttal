@@ -24,14 +24,16 @@ Replication of TailSFT (arXiv 2608.25756) on OLMo-3 7B, math setting, with the c
 | GRPO through verl, its reward, HF export | `src/tailsft_rebuttal/grpo.py`, `reward.py`, `export.py` |
 | Generation and scoring | `src/tailsft_rebuttal/evaluate.py`, `gen.py`, `grader.py`, `passk.py` |
 | Report and preregistered tests | `src/tailsft_rebuttal/analysis.py` |
-| Queue: worker loop, leases, failures | `src/tailsft_rebuttal/__main__.py`, `lease.py`, `children.py`, `gate.py` |
+| Queue: worker loop, leases, failures | `src/tailsft_rebuttal/__main__.py`, `lease.py`, `node_lock.py`, `children.py`, `gate.py` |
 | Cluster paths, caches, node limits | `scripts/cluster_env.sh`; per machine only in `.cluster_env.local.sh` (not in git) |
 
 The task list is built from `study` at load time; do not write tasks into `configs/experiment.json` by hand. `tests/fixtures/template_experiment.json` is only for the template tests.
 
 ## Rules that are easy to break
 - The commands stay the same for every experiment: `bash scripts/run.sh`, `status [--full]`, `report`, `retry-failed`. No arguments such as `run.sh v2`. No CPU tests in `run.sh`.
-- One worker per node; each task uses all GPUs of that node.
+- One worker per node; each task uses all GPUs of that node. `node_lock.py` holds the node; `run.sh` on a node with a live worker follows it and starts nothing.
+- Before writing to the shared folder call `lease.check()`: a worker that stalled may have lost its task, and then it must stop without saving.
+- Saved answers are reused only under the same `evaluate.setting` (prompt format, sampling, model), saved scores only from the same `grader.version()`. The prompt format may change only until the pilot has passed.
 - `rand` and `cur` must leave out the same number of examples per selection batch as `tail`, and one training seed gives the same data order in every arm. Otherwise the arms cannot be compared seed by seed.
 - One grader for every arm, for reward and evaluation.
 - The pilot (`pilot/eval-format`) gates everything that needs model output. Do not bypass it or lower `pilot_min_boxed` to get past a failure.

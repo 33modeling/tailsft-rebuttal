@@ -5,6 +5,11 @@ response <= 4096, 3 epochs, group n = 4 at temperature 1.0, actor learning rate 
 validation reward over the sampled group ("mean-best"). Not given in the paper and kept at verl defaults: clip 0.2,
 token-mean loss, actor weight decay 0.01, no warmup, validation group n = 4 at temperature 1.0 (as in training).
 
+Attention is sdpa: verl's default is flash_attention_2, and its padding removal imports flash_attn on CUDA too; that
+package is not installed. Without padding removal every row fills prompt_len + response_len positions, so the forward
+passes use a fixed number of rows per GPU (micro_batch_per_gpu); verl's dynamic batches count only real tokens and
+would put about 32 padded rows into one pass.
+
 Saves: verl saves a full checkpoint every `save_freq` steps and resumes from the latest one (resume_mode auto).
 While verl runs, this task turns every checkpoint older than the latest into a bf16 Hugging Face folder
 ($WORK/models/grpo-<run>-u<step>, verl.model_merger) and deletes its optimizer shards, so disk use stays at about
@@ -21,7 +26,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import children, prompts
+from . import children, lease, prompts
 from .resume import read_json, write_json
 
 REPO = Path(__file__).resolve().parents[2]
@@ -53,15 +58,17 @@ def overrides(task, model, data_dir, run_dir, gpus):
         "data.shuffle=True", f"data.seed={task['seed']}",
         f"actor_rollout_ref.model.path={model}", "actor_rollout_ref.model.enable_gradient_checkpointing=True",
         "actor_rollout_ref.model.use_remove_padding=False",
+        "+actor_rollout_ref.model.override_config.attn_implementation=sdpa",
         f"actor_rollout_ref.actor.optim.lr={g['lr']}", f"actor_rollout_ref.actor.ppo_mini_batch_size={g['mini_batch']}",
-        "actor_rollout_ref.actor.use_dynamic_bsz=True", f"actor_rollout_ref.actor.ppo_max_token_len_per_gpu={g['tokens_per_gpu']}",
+        "actor_rollout_ref.actor.use_dynamic_bsz=False",
+        f"actor_rollout_ref.actor.ppo_micro_batch_size_per_gpu={g['micro_batch_per_gpu']}",
         "actor_rollout_ref.actor.use_kl_loss=False", "actor_rollout_ref.actor.entropy_coeff=0",
         "actor_rollout_ref.actor.loss_agg_mode=token-mean", "actor_rollout_ref.actor.ppo_epochs=1",
         "actor_rollout_ref.actor.fsdp_config.param_offload=False", "actor_rollout_ref.actor.fsdp_config.optimizer_offload=False",
         "actor_rollout_ref.rollout.name=vllm", "actor_rollout_ref.rollout.tensor_model_parallel_size=1",
         f"actor_rollout_ref.rollout.n={g['n']}", "actor_rollout_ref.rollout.temperature=1.0", "actor_rollout_ref.rollout.top_p=1.0",
-        "actor_rollout_ref.rollout.gpu_memory_utilization=0.6", "actor_rollout_ref.rollout.log_prob_use_dynamic_bsz=True",
-        f"actor_rollout_ref.rollout.log_prob_max_token_len_per_gpu={g['tokens_per_gpu']}",
+        "actor_rollout_ref.rollout.gpu_memory_utilization=0.6", "actor_rollout_ref.rollout.log_prob_use_dynamic_bsz=False",
+        f"actor_rollout_ref.rollout.log_prob_micro_batch_size_per_gpu={g['micro_batch_per_gpu']}",
         f"actor_rollout_ref.rollout.val_kwargs.n={g['n']}", "actor_rollout_ref.rollout.val_kwargs.temperature=1.0",
         "actor_rollout_ref.rollout.val_kwargs.top_p=1.0", "actor_rollout_ref.rollout.val_kwargs.do_sample=True",
         f"custom_reward_function.path={REPO / 'src' / 'tailsft_rebuttal' / 'reward.py'}", "custom_reward_function.name=compute_score",
@@ -109,6 +116,23 @@ def latest_step(ckpt_dir):
         return None
 
 
+def planned_steps(folder, task):
+    """Optimizer steps of the whole run: what verl printed at its last start (it drops overlong prompts before it
+    counts batches), else the configured number."""
+    try:
+        found = re.findall(r"Total training steps: (\d+)", (Path(folder) / "logs" / "verl.log").read_text(errors="replace"))
+    except OSError:
+        found = []
+    return int(found[-1]) if found else task["grpo"]["expected_steps"]
+
+
+def trained(folder, task):
+    """True when the last planned step is saved. verl must not be started then: after a resume it trains one more
+    batch before it checks for the end (verl 0.6.1 RayPPOTrainer.fit)."""
+    latest = latest_step(Path(folder) / "ckpt")
+    return latest is not None and latest >= planned_steps(folder, task)
+
+
 def merge(step_dir, out, py=sys.executable):
     """verl FSDP shards -> Hugging Face folder (bf16), then EXPORT.json; returns True when done."""
     tmp = Path(str(out) + ".partial")
@@ -118,6 +142,7 @@ def merge(step_dir, out, py=sys.executable):
     if r.returncode != 0 or not (tmp / "config.json").exists():
         raise RuntimeError(f"model merger failed for {step_dir}: {r.stdout[-1500:]} {r.stderr[-1500:]}")
     (tmp / "chat_template.jinja").write_text(prompts.chat_template())
+    lease.check()                    # a merge takes minutes
     shutil.rmtree(out, ignore_errors=True)
     tmp.rename(out)
     write_json(Path(out) / "EXPORT.json", {"from": str(step_dir), "at": time.time()})
@@ -132,6 +157,7 @@ def thin(run_dir, models_dir, run_name, *, keep_latest=True):
     for s in ckpt_steps(ckpt):
         if keep_latest and (latest is None or s >= latest):
             continue
+        lease.check()
         out = Path(models_dir) / f"grpo-{run_name}-u{s}"
         if not (out / "EXPORT.json").is_file():
             merge(ckpt / f"global_step_{s}", out)
@@ -177,6 +203,8 @@ def run(work, runs, task, code, progress):
         thin(folder, models_dir, name)
         progress(total=total, done=latest_step(folder / "ckpt") or 0)
 
+    if not marker.exists() and trained(folder, task):
+        write_json(marker, {"at": time.time(), "latest": latest_step(folder / "ckpt")})   # stopped between save and marker
     if not marker.exists():
         argv = [sys.executable, "-m", "verl.trainer.main_ppo", *overrides(task, start, data_dir, folder, len(gpus))]
         with children.StopOnSignal(folder):

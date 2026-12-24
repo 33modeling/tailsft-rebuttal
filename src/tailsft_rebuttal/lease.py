@@ -6,6 +6,8 @@ OOM-046(같은 실패 무한 반복), V8-106/110/152(영구 제외). POLICY R4·
   stale 초 넘게 오래됐거나 이 호스트에서 주인 프로세스가 없으면 다른 worker 가 가져간다(작업은 마지막 저장에서 재개).
 - 실패 = runs/.failures/<task>.json, (작업, 코드 버전) 단위로 센다. 같은 코드로 max_failures 번이면 STOPPED,
   새 코드면 새 예산. 한 노드에서 실패한 작업의 다음 시도는 살아 있는 다른 노드가 맡는다(left_to_others). 시작할 때 기록을 통째로 지우지 않는다. 멈춤 신호(Interrupted)는 실패로 세지 않는다.
+- 주인 확인: owner.json 의 token 이 내 것이 아니면 빼앗긴 것이다. 그때는 owner.json 을 다시 쓰거나 폴더를 지우지 않고, check() 가
+  LeaseLost 를 낸다. 작업은 저장·내보내기·COMPLETE.json 앞에서 check() 를 부르고, 자식 프로세스에는 LEASE_ENV 로 알려 준다.
 """
 from __future__ import annotations
 
@@ -15,9 +17,50 @@ import shutil
 import socket
 import threading
 import time
+import uuid
 from pathlib import Path
 
-from .resume import read_json, write_json
+from .resume import Interrupted, read_json, write_json
+
+LEASE_ENV = "TAILSFT_REBUTTAL_LEASE"   # 자식 프로세스용: "<lease 폴더>|<token>"
+_current = threading.local()           # 이 스레드가 지금 돌리는 작업의 lease
+
+
+class LeaseLost(Interrupted):
+    """다른 worker 가 이 작업을 가져갔다. 저장하지 않고 멈춘다(새 주인이 같은 파일을 쓴다). 실패로 세지 않는다."""
+
+
+def owns(path, token):
+    """owner.json 의 token 이 내 것인가. 폴더가 없으면 False, 지금 읽을 수 없으면 None(모름)."""
+    try:
+        return json.loads((Path(path) / "owner.json").read_text()).get("token") == token
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except (OSError, ValueError):
+        return None
+
+
+def set_current(lease):
+    _current.lease = lease
+
+
+def handle():
+    """자식 프로세스 환경에 넣을 값(lease 없이 도는 시험이면 빈 dict)."""
+    lease = getattr(_current, "lease", None)
+    return {LEASE_ENV: f"{lease.path}|{lease.token}"} if lease else {}
+
+
+def check():
+    """이 작업의 lease 를 빼앗겼으면 LeaseLost. 공유 폴더에 쓰기 직전에 부른다. lease 없이 돌면 아무 일도 안 한다."""
+    lease = getattr(_current, "lease", None)
+    if lease:
+        path, token = lease.path, lease.token
+    elif os.environ.get(LEASE_ENV):
+        path, token = os.environ[LEASE_ENV].rsplit("|", 1)
+    else:
+        return
+    if owns(path, token) is False:
+        raise LeaseLost(f"another worker took {Path(path).name.replace('~', '/')}")
 
 
 def worker_name():
@@ -49,11 +92,14 @@ class Leases:
         pid = parts[-1][3:]
         return pid.isdigit() and int(pid) != os.getpid() and not os.path.exists(f"/proc/{pid}")
 
+    def _held(self, path):
+        age = self._age(path)
+        return (age is None or age <= self.stale) and not self._dead_local(path)
+
     def acquire(self, task_id):
         path = self.root / task_id.replace("/", "~")
         if path.exists():
-            age = self._age(path)
-            if (age is None or age <= self.stale) and not self._dead_local(path):
+            if self._held(path):
                 return None
             guard = self.root / f".takeover-{path.name}"
             try:
@@ -61,6 +107,8 @@ class Leases:
             except FileExistsError:
                 return None
             try:
+                if path.exists() and self._held(path):   # 방금 다른 worker 가 가져갔다
+                    return None
                 shutil.rmtree(path, ignore_errors=True)
                 path.mkdir()
             finally:
@@ -146,22 +194,32 @@ class Leases:
 
 class Lease:
     def __init__(self, leases, path):
-        self.leases, self.path = leases, path
+        self.leases, self.path, self.token = leases, path, uuid.uuid4().hex
         self._stop = threading.Event()
         self._write()
         self._thread = threading.Thread(target=self._loop, daemon=True)
         self._thread.start()
 
     def _write(self):
-        write_json(self.path / "owner.json", {"worker": self.leases.worker, "code": self.leases.code, "at": time.time()})
+        write_json(self.path / "owner.json", {"worker": self.leases.worker, "code": self.leases.code, "at": time.time(),
+                                               "token": self.token})
+
+    def lost(self):
+        return owns(self.path, self.token) is False
 
     def _loop(self):
         while not self._stop.wait(self.leases.beat):
+            mine = owns(self.path, self.token)
+            if mine is False:
+                return                # 빼앗김: 새 주인의 owner.json 을 덮어쓰지 않는다
             try:
-                self._write()
+                if mine:
+                    self._write()
             except OSError:
                 pass
 
     def release(self):
         self._stop.set()
+        if not owns(self.path, self.token):
+            return                    # 남의 lease 폴더는 건드리지 않는다
         shutil.rmtree(self.path, ignore_errors=True)

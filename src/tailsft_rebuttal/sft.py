@@ -33,7 +33,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import drop
+from . import drop, lease
 from .children import INTERRUPTED, should_stop
 from .export import write_hf
 from .initce import collate, example_ce
@@ -134,6 +134,7 @@ def save_ckpt(run_dir, step, model, opt, rank):
     if dist.is_initialized():
         dist.barrier()
     if rank == 0:
+        lease.check()              # the save may have waited on the shared folder: never touch a new owner's checkpoints
         write_json(Path(run_dir) / "ckpt" / "latest.json", {"step": step, "dir": d.name, "at": time.time()})
         for old in (Path(run_dir) / "ckpt").glob("step_*"):
             if old.name != d.name:
@@ -164,6 +165,7 @@ def export(spec, model, step, frac, rank):
         return
     sd = get_model_state_dict(model, options=StateDictOptions(full_state_dict=True, cpu_offload=True))
     if rank == 0:
+        lease.check()
         write_hf(sd, out, spec["model"], {"run": spec["name"], "step": step, "fraction": frac, "spec": spec, "at": time.time()})
     del sd
     if dist.is_initialized():
@@ -238,6 +240,7 @@ def train(spec, run_dir):
         opt.zero_grad(set_to_none=True)
         done = step + 1
         if rank == 0:
+            lease.check()          # raising here ends torchrun, so no rank saves over the new owner
             with open(log, "a") as h:
                 h.write(json.dumps({"step": step, "lr": lr, "n_drop": n, "loss_kept": kept_ce / max(kept_tokens, 1),
                                     "loss_all": all_ce / max(all_tokens, 1), "kept_tokens": kept_tokens,
@@ -256,6 +259,7 @@ def train(spec, run_dir):
                     write_json(Path(run_dir) / STOPPED, {"step": done, "at": time.time()})
                 return INTERRUPTED
     if rank == 0:
+        lease.check()
         write_json(Path(run_dir) / "DONE.json", {"steps": plan.total, "at": time.time()})
     return 0
 

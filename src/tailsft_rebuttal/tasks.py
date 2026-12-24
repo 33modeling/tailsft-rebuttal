@@ -12,7 +12,7 @@ import re
 import time
 from pathlib import Path
 
-from . import gate
+from . import gate, lease
 from .resume import Interrupted, Saver, read_json, read_lines, unique, write_json
 
 PREFIX = "TAILSFT_REBUTTAL"
@@ -85,6 +85,7 @@ def run_example(runs, task, code):
             if i in have:
                 continue
             saver.check()
+            lease.check()
             if _step_sleep():
                 time.sleep(_step_sleep())
             if task["kind"] == "example":
@@ -108,10 +109,12 @@ def run_example(runs, task, code):
         kept = sum(1 for r in final if r.get("ok"))
         if kept < task["min_ok"] * len(final):
             raise gate.GateStop(f"{kept}/{len(final)} passed < required {task['min_ok']:.0%}")
+    lease.check()
     write_json(folder / "COMPLETE.json", {"rows": len(final), "code": code, "at": time.time()})
 
 
 def _set_progress(folder, **kw):
+    lease.check()
     prog = read_json(folder / "progress.json", {}) or {}
     prog.update(kw, updated=time.time())
     write_json(folder / "progress.json", prog)
@@ -166,6 +169,7 @@ def _init_ce(work, runs, task, progress):
         ce = merge(folder, n)
         if np.isnan(ce).any():
             raise RuntimeError(f"{int(np.isnan(ce).sum())} rows without a base-model loss")
+        lease.check()
         tmp = d / "train_init_ce.tmp.npy"
         np.save(tmp, ce)
         os.replace(tmp, out)
@@ -215,6 +219,7 @@ def _sft(work, runs, task, progress):
     missing = [n for n in names if not exported(model_dir(work, n))]
     if missing:
         raise RuntimeError(f"SFT finished without exports {missing}")
+    lease.check()
     shutil.rmtree(folder / "ckpt", ignore_errors=True)
     progress(total=total(), done=total())
     return {"exports": names, "plan": read_json(folder / "plan.json")}
@@ -246,4 +251,5 @@ def run(runs, task, code):
         result = grpo.run(work, runs, task, code, progress)
     else:
         raise ValueError(f"unknown task kind {kind}")
+    lease.check()
     write_json(folder / "COMPLETE.json", {"code": code, "at": time.time(), "result": result})
