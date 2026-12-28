@@ -54,6 +54,7 @@ def main(argv=None):
                     stale=float(os.environ.get(f"{PREFIX}_STALE", "900")))
     if a.cmd == "status":
         print(S.render(runs, cfg, leases, full=a.full))
+        S.write_progress(runs, cfg, leases)
     elif a.cmd == "report":
         out = Path(a.out)
         if out.suffix != ".txt":   # R17: the cluster writes text only; .tex tables are made on the PC from this file
@@ -70,7 +71,8 @@ def main(argv=None):
                 ok = sum(1 for x in final if x.get("ok"))
                 lines.append(f"{t['id']}: {len(final)} rows" + (f", passed {ok}" if "min_ok" in t else ""))
             text = "\n".join(lines) + "\n"
-        out.write_text(text)
+        S.write_progress(runs, cfg, leases)
+        out.write_text(text.rstrip("\n") + "\n\n== progress\n" + S.progress_lines(runs))
         print(out)
     elif a.cmd == "retry-failed":
         print(f"cleared {leases.retry_failed()} failure records")

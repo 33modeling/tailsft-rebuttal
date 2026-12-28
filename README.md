@@ -55,6 +55,8 @@ bash scripts/run.sh status [--full] # moving numbers, starts, summary box last (
 bash scripts/run.sh report          # one text file (results, GRPO selection, preregistered tests)
 bash scripts/run.sh retry-failed    # after fixing a cause
 ```
+
+Done and left experiments at the last push: [PROGRESS.md](PROGRESS.md). On the cluster: `runs/progress/LIVE.md`, rewritten by every `status`.
 - Code: this checkout. Results, models, caches: `/group-volume/<user>/tailsft-rebuttal` (`.cluster_env.local.sh` changes it).
 - Queue order: data, pilot (100 samples of a released OLMo-3 instruct model; stops everything when fewer than 80% carry
   a boxed answer), base-model loss, SFT seed by seed with evaluations, learning-rate runs, GRPO with evaluations.

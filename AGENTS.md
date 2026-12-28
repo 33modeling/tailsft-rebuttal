@@ -7,6 +7,27 @@ Replication of TailSFT (arXiv 2608.25756) on OLMo-3 7B, math setting, with the c
 - The FSDP2 path (8 ranks), vLLM generation and the verl run cannot be checked on the development PC. Say so when a change touches them.
 - GPU-hour figures in `docs/DESIGN.md` are estimates made before any run.
 
+## Progress record: how many experiments are done and how many are left
+
+User rule (2026-12-28): every push records the state of the experiments, so that an agent can answer "how far are we".
+
+**Answering the human** ("현황", "몇 개 남았어"):
+- On a cluster node: run `bash scripts/run.sh status`, then read `runs/progress/LIVE.md` (rewritten by every `status` and `report`:
+  done, left, running and failed counts per stage, stopped tasks, difference to 1, 6 and 24 hours earlier).
+  `history.jsonl` in the same folder keeps the older counts.
+- Without the cluster: read `PROGRESS.md`. Give the time of the report its done counts come from.
+- Say, in this order: total, done, left, failed; which stages are running or left; what is stopped and what it needs;
+  what changed since the last record; the time of the numbers. Counts are tasks, as in `status`. `?` means not known: never write 0 for it.
+
+**Every push** (the hook `.githooks/pre-push` refuses a push without it):
+1. A new cluster report arrived: `python3 scripts/progress.py import <report.txt>` (full file or short copy).
+2. `python3 scripts/progress.py update --note "<what this push changes>"`, as the last step before the commit. Commit
+   `PROGRESS.md` and `docs/progress/` together with the change. Do not edit these files by hand, except `todo` in
+   `docs/progress/cluster.json` (what a human has to do next; an import clears it).
+3. In a new clone turn the hook on once: `python3 scripts/progress.py hook`. Never push with `--no-verify`.
+4. A new task kind needs one line in `GROUPS` of `scripts/progress_plan.py`. `scripts/progress.py` is the same file in opd-multilingual,
+   offpolicy-misranking and tailsft-rebuttal: change all three together. Test: `test_progress.py`.
+
 ## Preregistration
 - `configs/prereg.json` was registered before any run. Do not change hypotheses, margin, primary metric or test family to fit results. A new idea is a new, separately dated entry, labelled exploratory or registered before its own run.
 - Changing arms, seeds, data, sampling or SFT/GRPO settings changes the study. Record it in `docs/DESIGN.md` under "Deviations" with the reason. Never mix rows from two settings in one arm.

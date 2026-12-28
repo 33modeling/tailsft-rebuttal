@@ -1,0 +1,100 @@
+[
+ {
+  "id": "prep",
+  "label": "prep",
+  "group": "prep",
+  "total": 1,
+  "exp_total": null
+ },
+ {
+  "id": "pilot",
+  "label": "pilot",
+  "group": "pilot",
+  "total": 1,
+  "exp_total": null
+ },
+ {
+  "id": "init_ce",
+  "label": "init_ce",
+  "group": "prep",
+  "total": 1,
+  "exp_total": null
+ },
+ {
+  "id": "eval-base-m500",
+  "label": "eval-base-m500",
+  "group": "eval-base",
+  "total": 1,
+  "exp_total": null
+ },
+ {
+  "id": "eval-base-aime",
+  "label": "eval-base-aime",
+  "group": "eval-base",
+  "total": 1,
+  "exp_total": null
+ },
+ {
+  "id": "eval-base-omega",
+  "label": "eval-base-omega",
+  "group": "eval-base",
+  "total": 1,
+  "exp_total": null
+ },
+ {
+  "id": "sft",
+  "label": "sft",
+  "group": "sft",
+  "total": 16,
+  "exp_total": null
+ },
+ {
+  "id": "eval-sft-m500",
+  "label": "eval-sft-m500",
+  "group": "eval-sft",
+  "total": 28,
+  "exp_total": null
+ },
+ {
+  "id": "eval-sft-aime",
+  "label": "eval-sft-aime",
+  "group": "eval-sft",
+  "total": 28,
+  "exp_total": null
+ },
+ {
+  "id": "eval-sft-omega",
+  "label": "eval-sft-omega",
+  "group": "eval-sft",
+  "total": 12,
+  "exp_total": null
+ },
+ {
+  "id": "grpo",
+  "label": "grpo",
+  "group": "grpo",
+  "total": 9,
+  "exp_total": null
+ },
+ {
+  "id": "eval-grpo-m500",
+  "label": "eval-grpo-m500",
+  "group": "eval-grpo",
+  "total": 18,
+  "exp_total": null
+ },
+ {
+  "id": "eval-grpo-aime",
+  "label": "eval-grpo-aime",
+  "group": "eval-grpo",
+  "total": 18,
+  "exp_total": null
+ },
+ {
+  "id": "eval-grpo-l5c",
+  "label": "eval-grpo-l5c",
+  "group": "eval-grpo",
+  "total": 9,
+  "exp_total": null
+ }
+]

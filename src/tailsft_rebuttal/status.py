@@ -4,7 +4,9 @@
 from __future__ import annotations
 
 import datetime as dt
+import importlib.util
 import time
+from pathlib import Path
 
 from . import tasks as T
 from .resume import read_json
@@ -70,3 +72,29 @@ def render(runs, cfg, leases, full=False):
               f"| tasks done {count('DONE')}/{len(rs)}   at {kst()}".ljust(63) + "|",
               "+" + "-" * 62 + "+"]
     return "\n".join(lines)
+
+
+def write_progress(runs, cfg, leases):
+    """Counts of this moment into runs/progress/ (LIVE.md for the agent, lines.txt for the report file). An aid only:
+    no error here reaches the screen or the queue."""
+    try:
+        if not runs.is_dir():
+            return False
+        path = Path(__file__).resolve().parents[2] / "scripts" / "progress.py"
+        spec = importlib.util.spec_from_file_location("tailsft_progress", path)
+        progress = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(progress)
+        rs = rows(runs, cfg, leases)
+        attention = [f"{r['id']}: FAILED {r['failures']}x under this code" for r in rs if r["state"] == "FAILED"]
+        attention += [f"{r['id']}: {r['starts']} starts without new rows" for r in rs if r["stuck"]]
+        return progress.record_live(runs / "progress", code=leases.code, attention=attention, now=time.time(),
+                                    stages=progress.adapter().rows(cfg["tasks"], {r["id"]: r["state"] for r in rs}))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def progress_lines(runs):
+    try:
+        return (runs / "progress" / "lines.txt").read_text(encoding="utf-8")
+    except OSError:
+        return "(no progress record)\n"
