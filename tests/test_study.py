@@ -21,6 +21,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
+import fixture_exports as fixture  # noqa: E402
 from tailsft_rebuttal import analysis, children, data, drop, evaluate, grader, grpo, initce, passk, study, tasks  # noqa: E402
 from tailsft_rebuttal.resume import read_lines  # noqa: E402
 
@@ -214,17 +215,18 @@ class GrpoTest(unittest.TestCase):
         run = self.tmp / "run"; ck = run / "ckpt"
         for s in (18, 36, 54):
             (ck / f"global_step_{s}" / "actor").mkdir(parents=True)
+            fixture.validation(run / f"val/{s}.jsonl", s)
         (ck / "latest_checkpointed_iteration.txt").write_text("54")
         calls = []
 
         def fake_merge(step_dir, out, py=None):
-            calls.append(Path(step_dir).name); Path(out).mkdir(parents=True); (Path(out) / "EXPORT.json").write_text("{}")
+            calls.append(Path(step_dir).name); fixture.merge(step_dir, out)
         old, grpo.merge = grpo.merge, fake_merge
         try:
-            grpo.thin(run, self.tmp / "models", "tail-s1")
+            grpo.thin(run, self.tmp / "models", "tail-s1", expected=fixture.plan())
             self.assertEqual(sorted(calls), ["global_step_18", "global_step_36"])
             self.assertEqual(grpo.ckpt_steps(ck), [54])
-            grpo.thin(run, self.tmp / "models", "tail-s1", keep_latest=False)
+            grpo.thin(run, self.tmp / "models", "tail-s1", expected=fixture.plan(), keep_latest=False)
             self.assertEqual(grpo.exported_steps(self.tmp / "models", "tail-s1"), [18, 36, 54])
         finally:
             grpo.merge = old
@@ -389,7 +391,7 @@ class EvalTest(unittest.TestCase):
         rows = [{"pid": i, "user": f"problem {i}\n\n{data.prompts.INSTRUCTION}", "gold": str(i % 3), "level": 5 if i % 2 else 3}
                 for i in range(40)]
         (work / "data/eval/m500.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
-        m = work / "models" / "sft-x-final"; m.mkdir(parents=True); (m / "EXPORT.json").write_text("{}")
+        fixture.exported_model(work / "models" / "sft-x-final")
         cfg = {"tasks": [{"id": "eval/x/m500", "kind": "eval", "model": "sft:x", "bench": "m500", "rows": 120}]}
         (work / "cfg.json").write_text(json.dumps(cfg))
         return work

@@ -17,25 +17,35 @@ log() { echo "$(date +%H:%M:%S) [$HOST] $*"; }
 py() { "$PY" -m tailsft_rebuttal --work "$WORK" "$@"; }
 need_setup() { [ -x "$PY" ] || { echo "setup has not run yet (no $PY): bash scripts/run.sh" >&2; exit 1; }; }
 
-setup() {   # once per code version, under a lock with an owner and heartbeat (stale after 5 min)
-  local stamp=$WORK/.setup.done lock=$WORK/.setup.lock beat
-  if [ -f "$stamp" ] && [ "$(cut -d' ' -f2 "$stamp")" = "$CODE" ] && [ -x "$PY" ]; then return; fi
-  while ! mkdir "$lock" 2>/dev/null; do
-    local owner host pid age; owner=$(cat "$lock/owner" 2>/dev/null || true); host=${owner%% *}; pid=${owner##* }
-    age=$(( $(date +%s) - $(stat -c %Y "$lock/owner" 2>/dev/null || date +%s) ))
-    if { [ "$host" = "$HOST" ] && ! kill -0 "$pid" 2>/dev/null; } || [ "$age" -gt 300 ]; then rm -rf "$lock"; continue; fi
-    log "setup is running on ${host:-?}; waiting"; sleep 15
-  done
-  echo "$HOST $$" > "$lock/owner"
-  ( while [ -d "$lock" ]; do touch "$lock/owner" 2>/dev/null || true; sleep 30; done ) & beat=$!
-  trap 'kill '"$beat"' 2>/dev/null || true; rm -rf "'"$lock"'"' EXIT
-  if [ ! -x "$PY" ]; then /usr/bin/env python3 -m venv "$WORK/.venv"; fi   # venv 만들 때만 기본 python
-  # torch·torchvision·torchaudio 는 requirements-h100.txt 에서 한 index 로 같이 설치한다(섞인 CUDA 빌드 사고)
-  "$PY" -m pip install -q --timeout 60 --retries 5 -r requirements-h100.txt
-  "$PY" -c "import tailsft_rebuttal" || { echo "setup: cannot import tailsft_rebuttal with $PY" >&2; exit 2; }
-  "$PY" -m pip freeze > "$WORK/logs/pip-freeze-$CODE.txt"   # exact versions next to the results
-  echo "$(date -Iseconds) $CODE $HOST" > "$stamp"
-  kill "$beat" 2>/dev/null || true; rm -rf "$lock"; trap - EXIT
+# The bootstrap lock must also work before the venv has been created.
+SETUP_LOCK=(/usr/bin/env python3 "$REPO/scripts/setup_lock.py" "$WORK" "$HOST" "$$")
+setup_current() {
+  [ -x "$PY" ] && [ -f "$WORK/.setup.done" ] && [ "$(cut -d' ' -f2 "$WORK/.setup.done")" = "$CODE" ]
+}
+setup_cleanup() {
+  if [ -n "$SETUP_BEAT" ]; then
+    kill "$SETUP_BEAT" 2>/dev/null || true
+    wait "$SETUP_BEAT" 2>/dev/null || true
+  fi
+  "${SETUP_LOCK[@]}" release "$SETUP_TOKEN"
+}
+setup() {
+  if setup_current; then return; fi
+  SETUP_TOKEN=$("${SETUP_LOCK[@]}" take)
+  SETUP_BEAT=
+  trap setup_cleanup EXIT
+  "${SETUP_LOCK[@]}" beat "$SETUP_TOKEN" & SETUP_BEAT=$!
+  if ! setup_current; then
+    if [ ! -x "$PY" ]; then /usr/bin/env python3 -m venv "$WORK/.venv"; fi
+    "${SETUP_LOCK[@]}" check "$SETUP_TOKEN"
+    "$PY" -m pip install -q --timeout 60 --retries 5 -r requirements-h100.txt
+    "${SETUP_LOCK[@]}" check "$SETUP_TOKEN"
+    "$PY" -c "import tailsft_rebuttal" || { echo "setup: cannot import tailsft_rebuttal with $PY" >&2; exit 2; }
+    "$PY" -m pip freeze > "$WORK/logs/pip-freeze-$CODE.txt"
+    "${SETUP_LOCK[@]}" publish "$SETUP_TOKEN" "$CODE"
+  fi
+  trap - EXIT
+  setup_cleanup
 }
 
 gpus() {

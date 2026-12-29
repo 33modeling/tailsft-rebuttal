@@ -17,6 +17,8 @@ two checkpoints. Validation generations per step go to val/<step>.jsonl (verl va
 is read from them. verl's file logger truncates its file on every start, so each start writes its own log."""
 from __future__ import annotations
 
+from collections import Counter
+import hashlib
 import json
 import math
 import os
@@ -28,6 +30,7 @@ import time
 from pathlib import Path
 
 from . import children, lease, prompts
+from .export import valid_export, valid_weights
 from .resume import read_json, write_json
 
 REPO = Path(__file__).resolve().parents[2]
@@ -81,18 +84,58 @@ def overrides(task, model, data_dir, run_dir, gpus):
     ]
 
 
-def val_means(val_dir, *, strict=False):
+def _input_id(text):
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def validation_plan(rows, tokenizer, config):
+    """Match verl 0.6.1 RLHFDataset.maybe_filter_out_long_prompts and RayPPOTrainer._validate."""
+    inputs = Counter()
+    for prompt in rows:
+        ids = tokenizer.apply_chat_template(prompt, add_generation_prompt=True, tokenize=True, return_dict=False)
+        if len(ids) <= config["prompt_len"]:
+            text = tokenizer.decode(ids, skip_special_tokens=True)
+            inputs[_input_id(text)] += config["n"]
+    if not inputs or config["n"] < 1:
+        raise RuntimeError("no validation samples after filtering")
+    return {"inputs": dict(inputs), "n": config["n"], "prompt_len": config["prompt_len"],
+            "rows": sum(inputs.values()), "before_filter": len(rows)}
+
+
+def expected_validation(work, parquet, model, config):
+    import pyarrow.parquet as pq
+    from transformers import AutoTokenizer
+    rows = pq.read_table(parquet, columns=["prompt"]).column("prompt").to_pylist()
+    manifest = read_json(Path(work) / "data/grpo/manifest.json", {})
+    if len(rows) != manifest.get("val"):
+        raise RuntimeError("validation parquet does not match the prepared dataset")
+    tokenizer = AutoTokenizer.from_pretrained(str(model), local_files_only=True)
+    return validation_plan(rows, tokenizer, config)
+
+
+def val_means(val_dir, *, strict=False, expected=None, steps=None):
     """{step: mean reward over every validation sample} from verl's validation dumps (<step>.jsonl, field score)."""
     out = {}
-    for f in Path(val_dir).glob("*.jsonl"):
+    files = (Path(val_dir).glob("*.jsonl") if steps is None else
+             (Path(val_dir) / f"{s}.jsonl" for s in steps))
+    for f in files:
         if not re.fullmatch(r"\d+", f.stem):
             continue
-        scores = []
+        scores, inputs = [], Counter()
+        if not f.is_file():
+            if strict:
+                raise RuntimeError(f"missing validation file: {f}")
+            continue
         for line in f.read_bytes().splitlines():
             if not line.strip():
                 continue
             try:
-                score = float(json.loads(line)["score"])
+                row = json.loads(line)
+                score = float(row["score"])
+                if expected is not None:
+                    if row["step"] != int(f.stem) or not isinstance(row["input"], str):
+                        raise ValueError("wrong validation step or prompt")
+                    inputs[_input_id(row["input"])] += 1
                 if not math.isfinite(score):
                     raise ValueError("non-finite score")
             except (TypeError, ValueError, KeyError) as error:
@@ -101,6 +144,11 @@ def val_means(val_dir, *, strict=False):
                 scores = []  # a live report may catch verl in the middle of an append
                 break
             scores.append(score)
+        if expected is not None and (len(scores) != expected["rows"] or inputs != expected["inputs"]):
+            if strict:
+                raise RuntimeError(f"incomplete validation file: {f}: got {len(scores)} rows, expected "
+                                   f"{expected['rows']} with {expected['n']} samples per retained prompt")
+            continue
         if scores:
             out[int(f.stem)] = sum(scores) / len(scores)
     return out
@@ -176,7 +224,7 @@ def merge(step_dir, out, py=sys.executable):
     shutil.rmtree(tmp, ignore_errors=True)
     r = subprocess.run([py, "-m", "verl.model_merger", "merge", "--backend", "fsdp", "--local_dir", str(Path(step_dir) / "actor"),
                         "--target_dir", str(tmp)], capture_output=True, text=True)
-    if r.returncode != 0 or not (tmp / "config.json").exists():
+    if r.returncode != 0 or not valid_weights(tmp):
         raise RuntimeError(f"model merger failed for {step_dir}: {r.stdout[-1500:]} {r.stderr[-1500:]}")
     (tmp / "chat_template.jinja").write_text(prompts.chat_template())
     lease.check()                    # a merge takes minutes
@@ -186,33 +234,56 @@ def merge(step_dir, out, py=sys.executable):
     return True
 
 
-def thin(run_dir, models_dir, run_name, *, keep_latest=True):
+def thin(run_dir, models_dir, run_name, *, expected, keep_latest=True):
     """Export every checkpoint older than the latest (all of them when keep_latest is False) and delete its shards."""
     ckpt = Path(run_dir) / "ckpt"
     latest = latest_step(ckpt)
-    done = []
-    for s in ckpt_steps(ckpt):
-        if latest is None or s > latest or (keep_latest and s == latest):
-            continue
+    targets = [s for s in ckpt_steps(ckpt) if latest is not None and (s < latest or (not keep_latest and s == latest))]
+    val_means(Path(run_dir) / "val", expected=expected, steps=targets, strict=True)
+    for s in targets:
         lease.check()
         out = Path(models_dir) / f"grpo-{run_name}-u{s}"
         if not (out / "EXPORT.json").is_file():
             merge(ckpt / f"global_step_{s}", out)
-        if not isinstance(read_json(out / "EXPORT.json"), dict):
+        if not valid_export(out, step=s):
             raise RuntimeError(f"missing GRPO export for step {s}")
+    # Merging can take minutes. Recheck the input files before removing any source.
+    val_means(Path(run_dir) / "val", expected=expected, steps=targets, strict=True)
+    for s in targets:
+        if not valid_export(Path(models_dir) / f"grpo-{run_name}-u{s}", step=s):
+            raise RuntimeError(f"incomplete GRPO export for step {s}")
         lease.check()
         shutil.rmtree(ckpt / f"global_step_{s}", ignore_errors=True)
-        done.append(s)
-    return done
+    return targets
 
 
 def exported_steps(models_dir, run_name):
     out = []
     for p in Path(models_dir).glob(f"grpo-{run_name}-u*"):
         m = re.fullmatch(rf"grpo-{re.escape(run_name)}-u(\d+)", p.name)
-        if m and isinstance(read_json(p / "EXPORT.json"), dict):
+        if m and valid_export(p, step=int(m.group(1))):
             out.append(int(m.group(1)))
     return sorted(out)
+
+
+def complete_result(folder, task, models, result):
+    """Recheck published artifacts when the queue encounters an existing completion marker."""
+    name = task["id"].split("/", 1)[1]
+    total = result.get("last_step")
+    steps = result.get("exported_steps")
+    if (not isinstance(total, int) or total <= 0 or total != planned_steps(folder, task)
+            or not isinstance(steps, list) or not steps or any(type(s) is not int or s <= 0 for s in steps)
+            or steps != sorted(set(steps)) or steps[-1] != total or result.get("selected_step") not in steps
+            or not set(range(task["grpo"]["save_freq"], total, task["grpo"]["save_freq"])).issubset(steps)):
+        return False
+    sizes = result.get("validation_bytes")
+    if not isinstance(sizes, dict):
+        return False
+    try:
+        return all((folder / "val" / f"{s}.jsonl").stat().st_size == sizes.get(str(s))
+                   and valid_export(models / f"grpo-{name}-u{s}", step=s) for s in steps)
+    except OSError:
+        return False
 
 
 def run(work, runs, task, code, progress):
@@ -230,6 +301,12 @@ def run(work, runs, task, code, progress):
         for split in ("train", "val"):
             rows = [json.loads(l) for l in (Path(work) / "data" / "grpo" / f"{split}.jsonl").read_text().splitlines() if l.strip()]
             write_parquet(parquet_rows(rows, split), data_dir / f"{split}.parquet")
+    expected = expected_validation(work, data_dir / "val.parquet", start, task["grpo"])
+    plan_file = folder / "validation-plan.json"
+    if plan_file.exists() and read_json(plan_file) != expected:
+        raise RuntimeError("validation inputs or sampling changed since the previous run")
+    lease.check()
+    write_json(plan_file, expected)
     gpus = children.gpu_ids()
     starts = len(list((folder / "logs").glob("verl-start-*.jsonl"))) if (folder / "logs").exists() else 0
     (folder / "logs").mkdir(exist_ok=True)
@@ -241,13 +318,14 @@ def run(work, runs, task, code, progress):
 
     def poll():
         resume_step(ckpt, task, remember=True)
-        thin(folder, models_dir, name)
+        thin(folder, models_dir, name, expected=expected)
         progress(total=task["grpo"]["expected_steps"], done=latest_step(ckpt) or 0)
 
     # A previous worker could write TRAINED after a clean but early exit.
     # Trust the committed iteration, never an uncommitted global_step_* directory.
     latest = resume_step(ckpt, task)
-    if latest is None and (marker.exists() or (ckpt / "latest_checkpointed_iteration.txt").exists()):
+    if latest is None and (marker.exists() or (folder / "COMPLETE.json").exists()
+                           or (ckpt / "latest_checkpointed_iteration.txt").exists()):
         raise RuntimeError("GRPO checkpoint pointer missing or unreadable, refusing to restart from zero")
     if latest is not None and latest > planned_steps(folder, task):
         raise RuntimeError(f"GRPO checkpoint {latest} exceeds the planned steps")
@@ -266,19 +344,25 @@ def run(work, runs, task, code, progress):
     latest = latest_step(ckpt)
     if latest != total:
         raise RuntimeError(f"GRPO ended at checkpoint {latest}, expected {total}. Keeping resume shards.")
-    means = val_means(folder / "val", strict=True)
+    means = val_means(folder / "val", strict=True, expected=expected)
     if total not in means:
         raise RuntimeError(f"no validation score for final GRPO checkpoint {total}")
     if not (ckpt / f"global_step_{total}" / "actor").is_dir() and total not in exported_steps(models_dir, name):
         raise RuntimeError(f"missing final GRPO checkpoint {total}")
-    lease.check()
-    write_json(marker, {"at": time.time(), "latest": total})
-    thin(folder, models_dir, name, keep_latest=False)
+    freq = task["grpo"]["save_freq"]
+    available = set(exported_steps(models_dir, name)) | set(ckpt_steps(ckpt))
+    required = set(range(freq, total, freq)) | {total}
+    if not required <= available or not available <= means.keys() or max(available) > total:
+        raise RuntimeError("missing or inconsistent GRPO checkpoints and validation scores")
+    thin(folder, models_dir, name, expected=expected, keep_latest=False)
     steps = exported_steps(models_dir, name)
-    if not steps or steps[-1] != total:
+    if steps != sorted(available):
         raise RuntimeError(f"GRPO exports do not end at step {total}: {steps}")
     sel = select(means, steps)
     result = {"selected_step": sel, "last_step": max(steps), "exported_steps": steps,
+              "validation_bytes": {str(s): (folder / "val" / f"{s}.jsonl").stat().st_size for s in steps},
               "val_mean": {str(k): v for k, v in sorted(means.items())}, "init": task["init"], "code": code}
+    lease.check()
+    write_json(marker, {"at": time.time(), "latest": total})
     progress(total=total, done=max(steps))
     return result

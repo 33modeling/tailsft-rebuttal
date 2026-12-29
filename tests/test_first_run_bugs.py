@@ -18,6 +18,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
+import fixture_exports as fixture  # noqa: E402
 from tailsft_rebuttal import __main__ as M  # noqa: E402
 from tailsft_rebuttal import analysis, children, data, evaluate, gate, grader, grpo, lease, models, prompts, tasks  # noqa: E402
 from tailsft_rebuttal.lease import Leases  # noqa: E402
@@ -64,7 +65,7 @@ class GrpoResultTest(Tmp):
         with mock.patch.object(grpo, "run", lambda *a: result):
             tasks.run(runs, {"id": "grpo/std-s1", "kind": "grpo", "rows": 54}, "c")
         for s in (18, 36, 54):
-            write_json(work / f"models/grpo-std-s1-u{s}/EXPORT.json", {"step": s})
+            fixture.exported_model(work / f"models/grpo-std-s1-u{s}", {"from": f"global_step_{s}"})
         steps = lambda at: [k for k, _ in evaluate.resolve_models(work, runs, f"grpo:std-s1@{at}")]
         self.assertEqual(steps("sel"), ["grpo-std-s1-u36"])
         self.assertEqual(steps("last"), ["grpo-std-s1-u54"])
@@ -199,6 +200,26 @@ class OneWorkerPerNodeTest(Tmp):
                 self.assertEqual(launcher.returncode, expected, out)
                 self.assertIn("INCOMPLETE: 2/2", out)
                 self.assertIn("report: ", out)
+
+    def test_real_launcher_reclaims_stale_setup_without_installing(self):
+        shutil.copy(ROOT / "tests/fixtures/template_experiment.json", self.repo / "configs/experiment.json")
+        (self.work / ".setup.done").unlink()
+        lock = self.work / ".setup.lock"
+        lock.mkdir()
+        os.utime(lock, (1, 1))
+        # Never invoke pip. Only the bootstrap package calls are substituted.
+        fake = self.tmp / "bin/fake-python"
+        fake.write_text('#!/bin/sh\nif [ "$1 $2" = "-m pip" ]; then echo fake; exit 0; fi\n'
+                        f'exec "{sys.executable}" "$@"\n')
+        fake.chmod(0o755)
+        with (self.repo / ".cluster_env.local.sh").open("a") as env:
+            env.write(f"PY={fake}\n")
+        launcher = self.run_sh()
+        out = launcher.communicate(timeout=50)[0]
+        self.assertEqual(launcher.returncode, 0, out)
+        self.assertIn("tasks done 2/2", out)
+        self.assertIn(" test ", (self.work / ".setup.done").read_text())
+        self.assertFalse(lock.exists())
 
     def test_ctrl_c_stops_the_followed_worker(self):
         first, log = self.first_worker(60)
@@ -407,8 +428,8 @@ class GrpoLastStepTest(Tmp):
         for name in ("train", "val"):
             (self.tmp / "data/grpo").mkdir(parents=True, exist_ok=True)
             (self.tmp / f"data/grpo/{name}.jsonl").write_text(json.dumps({"problem": "p", "answer": "1"}) + "\n")
-        write_json(self.tmp / "models/sft-x-final/EXPORT.json", {})
-        task = {"id": "grpo/std-s1", "init": "x", "seed": 1, "grpo": {**CONFIG["study"]["grpo"]}}
+        fixture.exported_model(self.tmp / "models/sft-x-final")
+        task = {"id": "grpo/std-s1", "init": "x", "seed": 1, "grpo": {**CONFIG["study"]["grpo"], "save_freq": 264}}
         folder = runs / "grpo/std-s1"
         starts = []
 
@@ -418,17 +439,18 @@ class GrpoLastStepTest(Tmp):
             (folder / f"ckpt/global_step_{last}/actor").mkdir(parents=True)
             (folder / "ckpt/latest_checkpointed_iteration.txt").write_text(str(last))
             (folder / "val").mkdir(exist_ok=True)
-            (folder / f"val/{last}.jsonl").write_text('{"score": 1.0}\n')
+            fixture.validation(folder / f"val/{last}.jsonl", last)
             with open(folder / "logs/verl.log", "a") as h:      # three overlong prompts fewer: 264 steps, not 267
                 h.write("(TaskRunner pid=9) Total training steps: 264\n")
             if len(starts) == 1:
                 raise Interrupted("SIGINT")           # verl ended by itself, but the STOP file was there
 
         def merge(step_dir, out, py=None):
-            write_json(Path(out) / "EXPORT.json", {})
+            fixture.merge(step_dir, out)
         go = lambda: grpo.run(self.tmp, runs, task, "c", lambda **k: None)
         with mock.patch.object(children, "run", verl), mock.patch.object(grpo, "merge", merge), \
                 mock.patch.object(children, "gpu_ids", lambda: ["0"]), \
+                mock.patch.object(grpo, "expected_validation", return_value=fixture.plan()), \
                 mock.patch.object(grpo, "write_parquet", lambda rows, path: Path(path).write_text("")), \
                 mock.patch.object(grpo.subprocess, "run", lambda *a, **k: None):
             with self.assertRaises(Interrupted):

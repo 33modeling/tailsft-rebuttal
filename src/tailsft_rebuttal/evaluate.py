@@ -24,7 +24,8 @@ def model_dir(work, name):
 
 
 def exported(path):
-    return (Path(path) / "EXPORT.json").is_file()
+    from .export import valid_export
+    return valid_export(path)
 
 
 def resolve_models(work, runs, key):
@@ -44,6 +45,7 @@ def resolve_models(work, runs, key):
             raise RuntimeError(f"{key}: no exported model at {path}")
         return [(name, str(path))]
     if kind == "grpo":
+        from .export import valid_export
         done = (read_json(Path(runs) / "grpo" / run / "COMPLETE.json") or {}).get("result")   # written by tasks.run
         if not done:
             raise RuntimeError(f"{key}: GRPO run {run} has not finished")
@@ -51,7 +53,7 @@ def resolve_models(work, runs, key):
         out = []
         for s in steps:
             path = model_dir(work, f"grpo-{run}-u{s}")
-            if not exported(path):
+            if not valid_export(path, step=s):
                 raise RuntimeError(f"{key}: no exported model at {path}")
             out.append((f"grpo-{run}-u{s}", str(path)))
         return out

@@ -231,8 +231,11 @@ def report(work, runs, cfg, status_text):
     for t in cfg["tasks"]:
         if t["kind"] == "grpo":
             done = read_json(Path(runs) / t["id"] / "COMPLETE.json")
-            means = val_means(Path(runs) / t["id"] / "val")
-            sel = (done or {}).get("result", {}).get("selected_step")
+            from .tasks import is_done
+            plan = read_json(Path(runs) / t["id"] / "validation-plan.json")
+            means = (val_means(Path(runs) / t["id"] / "val", expected=plan)
+                     if isinstance(plan, dict) and {"inputs", "rows"} <= plan.keys() else {})
+            sel = done["result"]["selected_step"] if is_done(runs, t) else None
             lines.append(f"{t['id']}: selected {sel} " + " ".join(f"{k}:{v:.3f}" for k, v in sorted(means.items())))
     lines += ["", "== preregistered tests (configs/prereg.json; difference = first arm minus second, percentage points)"]
     try:

@@ -34,7 +34,24 @@ def task_dir(runs, task):
 
 
 def is_done(runs, task):
-    return (task_dir(runs, task) / "COMPLETE.json").is_file()
+    folder = task_dir(runs, task)
+    done = read_json(folder / "COMPLETE.json")
+    if not isinstance(done, dict) or not done.get("at"):
+        return False
+    if task["kind"] not in REAL_KINDS:
+        return done.get("rows") == task.get("rows")
+    result = done.get("result")
+    if not isinstance(result, dict) or not result:
+        return False
+    models = Path(runs).parent / "models"
+    if task["kind"] == "grpo":
+        from .grpo import complete_result
+        return complete_result(folder, task, models, result)
+    if task["kind"] == "sft":
+        from .export import valid_export
+        names = [f"sft-{task['name']}-" + ("final" if f == 1.0 else f"f{f}") for f in task["sft"]["export_fracs"]]
+        return result.get("exports") == names and all(valid_export(models / name) for name in names)
+    return True
 
 
 def blocked(runs, task, by_id):
@@ -218,9 +235,8 @@ def _sft_finished(folder, spec):
                 or info.get("fraction") != fraction or any(saved.get(k) != v for k, v in spec.items()
                     if k not in ("model", "data", "export_dir", "ckpt_minutes"))):
             raise RuntimeError(f"missing or incompatible SFT export {out.name}")
-        shards = set(read_json(out / "model.safetensors.index.json", {}).get("weight_map", {}).values())
-        if not shards or not (out / "config.json").is_file() or any(
-                not (out / part).is_file() or (out / part).stat().st_size == 0 for part in shards):
+        from .export import valid_weights
+        if not valid_weights(out):
             raise RuntimeError(f"incomplete SFT export {out.name}")
     if not marker.exists():
         # Validate the whole journal before reconstructing the final marker, not just the last line.
