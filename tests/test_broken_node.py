@@ -83,6 +83,18 @@ class HungChild(unittest.TestCase):
             self.assertLess(time.monotonic() - began, 20)
             self.assertIsNotNone(procs[0].poll())
 
+    def test_ranks_in_their_own_session_end_too(self):
+        """torchrun starts every rank in a new session: they outlived the kill of torchrun and kept the GPU memory."""
+        rank = "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)"
+        code = ("import subprocess, sys, time\n"
+                f"ps = [subprocess.Popen([sys.executable, '-c', {rank!r}], start_new_session=True) for _ in range(2)]\n"
+                "print('ranks', *[p.pid for p in ps], 'end'); time.sleep(60)")
+        with self.assertRaises(children.Stalled) as caught:
+            self.run_child(code, 1.5)
+        pids = [int(x) for x in str(caught.exception).split("ranks ")[1].split(" end")[0].split()]
+        self.assertEqual(len(pids), 2)
+        self.assertEqual([p for p in pids if p in children.process_table()], [])
+
     def test_printing_or_saving_child_goes_on(self):
         for act in ("print(i)", "open(sys.argv[1] + '/steps.jsonl', 'a').write('x')"):
             code = f"import sys, time\nfor i in range(12):\n    {act}\n    time.sleep(0.3)"

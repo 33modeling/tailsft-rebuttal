@@ -14,6 +14,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -260,6 +261,31 @@ class LeaseStatusTest(Base):
         self.assertFalse(Leases(self.work / "runs", code="c2").stopped("t/1"))
         a.record_failure("t/2", "GateStop: 20%"); a.record_failure("t/2", "GateStop: 20%")
         self.assertEqual(a.restart_failed()["reopened"], 0)
+
+    def test_a_broken_takeover_neither_kills_the_worker_nor_blocks_the_task(self):
+        a = Leases(self.work / "runs", code="c", worker="a:gpu0:pid1", stale=0.0)
+        path = a.root / "t~1"; path.mkdir(); time.sleep(0.05)
+        with mock.patch.object(shutil, "rmtree", lambda *x, **k: None):   # 옛 주인이 계속 파일을 써서 못 지운 경우
+            self.assertIsNone(a.acquire("t/1"))
+        guard = a.root / ".takeover-t~1"; guard.mkdir()                   # 넘겨받던 worker 가 죽어 남긴 표시
+        self.assertIsNone(a.acquire("t/1"))
+        self.assertTrue(guard.exists(), "a takeover in progress is left alone")
+        os.utime(guard, (time.time() - 600,) * 2)
+        self.assertIsNone(a.acquire("t/1"))
+        got = a.acquire("t/1")
+        self.assertIsNotNone(got); got.release()
+
+    def test_release_waits_for_the_heartbeat_and_spares_a_new_owner(self):
+        a = Leases(self.work / "runs", code="c", worker="a:gpu0:pid1", beat=0.001)
+        for _ in range(150):
+            a.acquire("t/1").release()
+            self.assertFalse((a.root / "t~1").exists(), "a released task must be free at once")
+        a.beat = 60
+        old = a.acquire("t/1"); shutil.rmtree(a.root / "t~1")
+        new = Leases(self.work / "runs", code="c", worker="b:gpu0:pid2").acquire("t/1")
+        old.release()
+        self.assertTrue((a.root / "t~1/owner.json").exists(), "the new owner keeps its lease")
+        self.assertEqual((old.lost(), new.lost()), (True, False)); new.release()
 
     def test_status_warns_on_restarts_without_progress(self):
         cfg = json.loads(FIXTURE.read_text())

@@ -303,9 +303,10 @@ class LostLeaseTest(Tmp):
 
     def take_over(self, la, b):
         """The old owner's writes stop for longer than `stale`; b takes the task; then the old owner wakes up."""
-        with mock.patch.object(lease.Lease, "_write", lambda self: None):
+        write = lease.Lease._write
+        with mock.patch.object(lease.Lease, "_write", lambda self: write(self) if self.leases is b else None):
             time.sleep(0.8)
-        lb = b.acquire("sft/x")
+            lb = b.acquire("sft/x")        # before the old owner wakes up, however loaded the computer is
         self.assertIsNotNone(lb)
         time.sleep(0.4)
         return lb

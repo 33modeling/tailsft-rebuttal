@@ -67,6 +67,9 @@ def worker_name():
     return f"{socket.gethostname()}:gpu{os.environ.get('CUDA_VISIBLE_DEVICES', 'cpu')}:pid{os.getpid()}"
 
 
+GUARD_STALE = 120.0   # 넘겨받기 표시(.takeover-*)가 이만큼 오래되면 남긴 worker 가 죽은 것으로 본다
+
+
 class Leases:
     def __init__(self, runs, *, code="unknown", worker=None, beat=60., stale=900., max_failures=2):
         self.root, self.failures = Path(runs) / ".leases", Path(runs) / ".failures"
@@ -105,12 +108,23 @@ class Leases:
             try:
                 guard.mkdir()
             except FileExistsError:
+                try:
+                    if time.time() - guard.stat().st_mtime > GUARD_STALE:
+                        guard.rmdir()     # 넘겨받던 worker 가 그 사이 죽어 남긴 표시: 다음 바퀴에 다시 시도
+                except OSError:
+                    pass
                 return None
             try:
                 if path.exists() and self._held(path):   # 방금 다른 worker 가 가져갔다
                     return None
-                shutil.rmtree(path, ignore_errors=True)
-                path.mkdir()
+                for _ in range(3):        # 깨어난 옛 주인의 heartbeat 가 지우는 중인 폴더에 파일을 쓸 수 있다
+                    shutil.rmtree(path, ignore_errors=True)
+                    if not path.exists():
+                        break
+                try:
+                    path.mkdir()
+                except FileExistsError:   # worker 를 죽이지 않고 다음 바퀴에 다시 시도
+                    return None
             finally:
                 guard.rmdir()
             return Lease(self, path)
@@ -234,6 +248,7 @@ class Lease:
 
     def release(self):
         self._stop.set()
+        self._thread.join(timeout=10)     # 지우는 중에 heartbeat 가 쓰면 폴더가 되살아나 stale 시간 동안 작업이 막힌다
         if not owns(self.path, self.token):
             return                    # 남의 lease 폴더는 건드리지 않는다
         shutil.rmtree(self.path, ignore_errors=True)

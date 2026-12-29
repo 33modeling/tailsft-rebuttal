@@ -109,11 +109,55 @@ def last_sign(folder):
     return newest
 
 
-def kill_group(p):
+def process_table():
+    """{pid: (parent pid, start time)} from /proc."""
+    out = {}
+    for entry in Path("/proc").iterdir():
+        if entry.name.isdigit():
+            try:
+                f = (entry / "stat").read_text().rsplit(")", 1)[1].split()
+            except (OSError, IndexError):
+                continue
+            if f[0] not in "ZX":
+                out[int(entry.name)] = (int(f[1]), f[19])
+    return out
+
+
+def descendants(pid):
+    """{pid: start time} of every process below pid. torchrun starts each rank in a session of its own, so a signal to
+    torchrun's process group does not reach the ranks, and they keep the GPU memory after torchrun is gone."""
+    table, out, level = process_table(), {}, {pid}
+    while level:
+        level = {p for p, (parent, _) in table.items() if parent in level and p not in out}
+        out.update({p: table[p][1] for p in level})
+    return out
+
+
+def kill_left(found):
+    """SIGKILL to the processes of descendants() that still run (same pid and start time); returns them."""
+    table = process_table()
+    left = [p for p, began in found.items() if p in table and table[p][1] == began]
+    for p in left:
+        try:
+            os.kill(p, signal.SIGKILL)
+        except OSError:
+            pass
+    return left
+
+
+def kill_tree(p):
+    """End a child and everything below it; returns the pids still there after KILL_WAIT."""
+    found = descendants(p.pid)
     try:
         os.killpg(p.pid, signal.SIGKILL)
     except ProcessLookupError:
         pass
+    until = time.monotonic() + KILL_WAIT
+    left = kill_left(found)
+    while (left or p.poll() is None) and time.monotonic() < until:
+        time.sleep(0.2)
+        left = kill_left(found)
+    return left + ([p.pid] if p.poll() is None else [])
 
 
 def run(jobs, folder, *, grace=1200, poll=5.0, on_poll=None, stall=None):
@@ -148,7 +192,7 @@ def run(jobs, folder, *, grace=1200, poll=5.0, on_poll=None, stall=None):
             if stop_seen is not None and time.monotonic() - stop_seen > grace:
                 for _, p, _ in procs:
                     if p.poll() is None:
-                        kill_group(p)
+                        kill_tree(p)
             quiet = time.time() - max(began, last_sign(folder)) if stall > 0 and stop_seen is None else 0
             if quiet > max(stall, 0):
                 names = [n for n, p, _ in procs if p in alive]
@@ -163,11 +207,9 @@ def run(jobs, folder, *, grace=1200, poll=5.0, on_poll=None, stall=None):
     finally:
         for _, p, log in procs:
             if p.poll() is None:
-                kill_group(p)
-                try:
-                    p.wait(timeout=KILL_WAIT)
-                except subprocess.TimeoutExpired:   # stuck in the GPU driver: not even SIGKILL ends it now
-                    print(f"pid {p.pid} did not end after SIGKILL; this node's GPU may be broken", flush=True)
+                left = kill_tree(p)
+                if left:   # stuck in the GPU driver: not even SIGKILL ends it now
+                    print(f"processes {left} did not end after SIGKILL; this node's GPU may be broken", flush=True)
             log.close()
     codes = {n: p.returncode for n, p, _ in procs}
     bad = {n: c for n, c in codes.items() if c not in (0, INTERRUPTED)}
