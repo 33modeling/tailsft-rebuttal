@@ -224,7 +224,8 @@ class GateTest(unittest.TestCase):
             work = tmp / "w"
             r = subprocess.run([sys.executable, "-m", "tailsft_rebuttal", "--work", str(work), "--config", str(c), "worker", "--wait"],
                                env=env(work), capture_output=True, text=True, timeout=60)
-            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual(r.returncode, 4, r.stdout + r.stderr)
+            self.assertIn("INCOMPLETE: 2/2", r.stderr)
             rows = read_lines(work / "runs/pilot/parse/results.jsonl")
             self.assertLess(len(rows), 200, "gate must stop before all rows")
             self.assertFalse((work / "runs/main/example/results.jsonl").exists(), "main must not start after a failed pilot")

@@ -81,7 +81,7 @@ run_workers() {   # one worker per node: every task uses all GPUs of the node (t
   return $rc
 }
 
-report() { local out; out=$WORK/logs/report-$HOST-$(date +%Y%m%d-%H%M%S).txt; py report --out "$out" >/dev/null; echo "$out"; }
+report() { local out; out=$WORK/logs/report-$HOST-$(date +%Y%m%d-%H%M%S).txt; py report --out "$out" >/dev/null || return $?; echo "$out"; }
 
 case "$ACTION" in
   status) need_setup; py status "${@:2}" ;;
@@ -89,15 +89,20 @@ case "$ACTION" in
   all)
     [ $# -le 1 ] || { echo "usage: bash scripts/run.sh [status [--full] | report]" >&2; exit 2; }
     gpus >/dev/null
+    worker_rc=0 status_rc=0 report_rc=0
     if running=$(node_worker); then   # before setup: pip must not change the venv under a running worker
       follow_worker $running
     else
       setup
       "$PY" -m tailsft_rebuttal.node_check   # tools, driver vs torch CUDA, socket path length, thread limits, heavy imports
       py restart-failed
-      run_workers || true
+      run_workers || worker_rc=$?
     fi
-    py status
-    log "report: $(report)" ;;
+    # A followed worker is not our child. Check the shared queue in both paths.
+    py status --require-complete || status_rc=$?
+    if out=$(report); then log "report: $out"; else report_rc=$?; log "report failed (exit $report_rc)"; fi
+    if [ "$worker_rc" -ne 0 ]; then log "worker exited $worker_rc"; exit "$worker_rc"; fi
+    if [ "$status_rc" -ne 0 ]; then exit "$status_rc"; fi
+    exit "$report_rc" ;;
   *) sed -n '2,9p' "$0"; exit 2 ;;
 esac

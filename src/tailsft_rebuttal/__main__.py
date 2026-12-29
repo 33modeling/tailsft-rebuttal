@@ -19,6 +19,7 @@ from .resume import Interrupted
 
 PREFIX = "TAILSFT_REBUTTAL"
 REPO = Path(__file__).resolve().parents[2]
+INCOMPLETE = 4
 
 
 def main(argv=None):
@@ -29,6 +30,7 @@ def main(argv=None):
     w = sub.add_parser("worker"); w.add_argument("--wait", action="store_true")
     w.add_argument("--limit", type=int, help="smoke run: N rows per task into runs-smoke/ (never counted as results)")
     s = sub.add_parser("status"); s.add_argument("--full", action="store_true")
+    s.add_argument("--require-complete", action="store_true", help=argparse.SUPPRESS)
     r = sub.add_parser("report"); r.add_argument("--out", required=True)
     sub.add_parser("restart-failed")
     sub.add_parser("node-worker")
@@ -55,6 +57,8 @@ def main(argv=None):
     if a.cmd == "status":
         print(S.render(runs, cfg, leases, full=a.full))
         S.write_progress(runs, cfg, leases)
+        if a.require_complete:
+            return completion_status(runs, cfg)
     elif a.cmd == "report":
         out = Path(a.out)
         if out.suffix != ".txt":   # R17: the cluster writes text only; .tex tables are made on the PC from this file
@@ -86,6 +90,15 @@ def main(argv=None):
 
 
 BROKEN_AFTER = 3   # 서로 다른 작업이 이만큼 연달아 실패하고 그 사이 끝난 작업이 없으면 이 노드의 고장으로 본다
+
+
+def completion_status(runs, cfg):
+    missing = sum(not T.is_done(runs, t) for t in cfg["tasks"])
+    if missing:
+        print(f"INCOMPLETE: {missing}/{len(cfg['tasks'])} tasks unfinished, including stopped or blocked tasks. "
+              "See status above and runs/.failures/.", file=sys.stderr)
+        return INCOMPLETE
+    return 0
 
 
 def worker(runs, cfg, leases, wait):
@@ -148,8 +161,10 @@ def _worker(runs, cfg, leases, wait):
         def dead(t):  # 끝날 수 없는 작업: 멈췄거나, 기다리는 작업이 멈춤
             return leases.stopped(t["id"]) or any(dead(by_id[x]) for x in t.get("after", []))
         left = [t for t in cfg["tasks"] if not T.is_done(runs, t) and not dead(t)]
-        if not wait or not left:
+        if not wait:
             return 0
+        if not left:
+            return completion_status(runs, cfg)
         if not ran:
             time.sleep(pause)
 

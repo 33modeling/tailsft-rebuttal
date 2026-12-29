@@ -164,7 +164,9 @@ class OneWorkerPerNodeTest(Tmp):
         while " start " not in queue() and time.monotonic() < until:
             time.sleep(0.1)
         shell.send_signal(signal.SIGHUP); shell.wait(20); shell.stdout.close()
-        out = self.run_sh().communicate(timeout=50)[0]
+        follower = self.run_sh()
+        out = follower.communicate(timeout=50)[0]
+        self.assertEqual(follower.returncode, 0, out)
         self.assertNotIn("worker started", out, "a second worker on the same GPUs")
         self.assertIn("a worker already runs on this node", out)
         self.assertEqual(len({l.split()[1] for l in queue().splitlines() if " start " in l}), 1)
@@ -173,12 +175,30 @@ class OneWorkerPerNodeTest(Tmp):
     def test_second_run_sh_follows_the_live_worker(self):
         first, _ = self.first_worker(4)
         threading.Thread(target=first.wait, daemon=True).start()
-        out = self.run_sh().communicate(timeout=50)[0]
+        follower = self.run_sh()
+        out = follower.communicate(timeout=50)[0]
+        self.assertEqual(follower.returncode, 4, out)
+        self.assertIn("INCOMPLETE", out)
         self.assertIn("a worker already runs on this node", out)
         self.assertIn("first worker at work", out)
         self.assertNotIn("worker started", out)
         self.assertIn("report: ", out)
         self.assertFalse((self.work / "runs/prep").exists(), "a second worker took a task")
+
+    def test_launcher_checks_actual_queue_and_preserves_worker_errors(self):
+        shutil.copy(ROOT / "tests/fixtures/template_experiment.json", self.repo / "configs/experiment.json")
+        # Intercept only worker startup. Exercise the real status, report and exit paths.
+        nice = self.tmp / "bin/nice"
+        nice.write_text('#!/bin/sh\nexit "$WORKER_RC"\n')
+        nice.chmod(0o755)
+        for worker_rc, expected in ((0, 4), (137, 137), (130, 130), (1, 1)):
+            with self.subTest(worker_rc=worker_rc):
+                self.env["WORKER_RC"] = str(worker_rc)
+                launcher = self.run_sh()
+                out = launcher.communicate(timeout=50)[0]
+                self.assertEqual(launcher.returncode, expected, out)
+                self.assertIn("INCOMPLETE: 2/2", out)
+                self.assertIn("report: ", out)
 
     def test_ctrl_c_stops_the_followed_worker(self):
         first, log = self.first_worker(60)
