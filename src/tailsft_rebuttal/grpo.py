@@ -18,6 +18,7 @@ is read from them. verl's file logger truncates its file on every start, so each
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import shutil
@@ -80,18 +81,26 @@ def overrides(task, model, data_dir, run_dir, gpus):
     ]
 
 
-def val_means(val_dir):
+def val_means(val_dir, *, strict=False):
     """{step: mean reward over every validation sample} from verl's validation dumps (<step>.jsonl, field score)."""
     out = {}
     for f in Path(val_dir).glob("*.jsonl"):
         if not re.fullmatch(r"\d+", f.stem):
             continue
         scores = []
-        for line in f.read_text().splitlines():
-            try:
-                scores.append(float(json.loads(line)["score"]))
-            except (ValueError, KeyError):
+        for line in f.read_bytes().splitlines():
+            if not line.strip():
                 continue
+            try:
+                score = float(json.loads(line)["score"])
+                if not math.isfinite(score):
+                    raise ValueError("non-finite score")
+            except (TypeError, ValueError, KeyError) as error:
+                if strict:
+                    raise RuntimeError(f"incomplete validation file: {f}") from error
+                scores = []  # a live report may catch verl in the middle of an append
+                break
+            scores.append(score)
         if scores:
             out[int(f.stem)] = sum(scores) / len(scores)
     return out
@@ -130,7 +139,35 @@ def trained(folder, task):
     """True when the last planned step is saved. verl must not be started then: after a resume it trains one more
     batch before it checks for the end (verl 0.6.1 RayPPOTrainer.fit)."""
     latest = latest_step(Path(folder) / "ckpt")
-    return latest is not None and latest >= planned_steps(folder, task)
+    return latest is not None and latest == planned_steps(folder, task)
+
+
+def resume_step(ckpt, task, *, remember=False):
+    """Keep an atomic copy of a published verl iteration. Never guess from a newly created shard directory."""
+    pointer = ckpt / "latest_checkpointed_iteration.txt"
+    backup = ckpt / "published.json"
+    setting = {k: task[k] for k in ("id", "init", "seed", "grpo")}
+    current = latest_step(ckpt)
+    saved = read_json(backup, {})
+    if saved and saved.get("setting") != setting:
+        raise RuntimeError("GRPO settings have changed since the saved checkpoint")
+    step = saved.get("step")
+    if remember:
+        # Called on poll while verl owns the pointer. Do not modify it here.
+        if current is not None and current > (step or 0) and (ckpt / f"global_step_{current}" / "actor").is_dir():
+            lease.check()
+            write_json(backup, {"setting": setting, "step": current})
+    elif step and (current is None or current < step):
+        # Called only before launching verl, when the prior process is gone.
+        if not (ckpt / f"global_step_{step}" / "actor").is_dir():
+            raise RuntimeError(f"saved GRPO checkpoint {step} is missing")
+        lease.check()
+        tmp = pointer.with_name(f".restore-{os.getpid()}.tmp")
+        tmp.write_text(str(step))
+        lease.check()
+        os.replace(tmp, pointer)
+        current = step
+    return current
 
 
 def merge(step_dir, out, py=sys.executable):
@@ -155,12 +192,15 @@ def thin(run_dir, models_dir, run_name, *, keep_latest=True):
     latest = latest_step(ckpt)
     done = []
     for s in ckpt_steps(ckpt):
-        if keep_latest and (latest is None or s >= latest):
+        if latest is None or s > latest or (keep_latest and s == latest):
             continue
         lease.check()
         out = Path(models_dir) / f"grpo-{run_name}-u{s}"
         if not (out / "EXPORT.json").is_file():
             merge(ckpt / f"global_step_{s}", out)
+        if not isinstance(read_json(out / "EXPORT.json"), dict):
+            raise RuntimeError(f"missing GRPO export for step {s}")
+        lease.check()
         shutil.rmtree(ckpt / f"global_step_{s}", ignore_errors=True)
         done.append(s)
     return done
@@ -170,7 +210,7 @@ def exported_steps(models_dir, run_name):
     out = []
     for p in Path(models_dir).glob(f"grpo-{run_name}-u*"):
         m = re.fullmatch(rf"grpo-{re.escape(run_name)}-u(\d+)", p.name)
-        if m and (p / "EXPORT.json").is_file():
+        if m and isinstance(read_json(p / "EXPORT.json"), dict):
             out.append(int(m.group(1)))
     return sorted(out)
 
@@ -197,25 +237,46 @@ def run(work, runs, task, code, progress):
                RAY_TMPDIR=os.environ.get("RAY_TMPDIR") or f"/tmp/sp-{os.getuid()}-ray", HYDRA_FULL_ERROR="1")
     Path(env["RAY_TMPDIR"]).mkdir(parents=True, exist_ok=True)
     marker = folder / "TRAINED.json"
-    total = task["grpo"]["expected_steps"]
+    ckpt = folder / "ckpt"
 
     def poll():
+        resume_step(ckpt, task, remember=True)
         thin(folder, models_dir, name)
-        progress(total=total, done=latest_step(folder / "ckpt") or 0)
+        progress(total=task["grpo"]["expected_steps"], done=latest_step(ckpt) or 0)
 
-    if not marker.exists() and trained(folder, task):
-        write_json(marker, {"at": time.time(), "latest": latest_step(folder / "ckpt")})   # stopped between save and marker
-    if not marker.exists():
+    # A previous worker could write TRAINED after a clean but early exit.
+    # Trust the committed iteration, never an uncommitted global_step_* directory.
+    latest = resume_step(ckpt, task)
+    if latest is None and (marker.exists() or (ckpt / "latest_checkpointed_iteration.txt").exists()):
+        raise RuntimeError("GRPO checkpoint pointer missing or unreadable, refusing to restart from zero")
+    if latest is not None and latest > planned_steps(folder, task):
+        raise RuntimeError(f"GRPO checkpoint {latest} exceeds the planned steps")
+    if not trained(folder, task):
+        if latest is not None and not (ckpt / f"global_step_{latest}" / "actor").is_dir():
+            raise RuntimeError(f"cannot resume GRPO from missing checkpoint {latest}")
+        resume_step(ckpt, task, remember=True)
+        lease.check()
         argv = [sys.executable, "-m", "verl.trainer.main_ppo", *overrides(task, start, data_dir, folder, len(gpus))]
         with children.StopOnSignal(folder):
             try:
                 children.run([("verl", argv, env)], folder, grace=1800, poll=60, on_poll=poll)
             finally:
                 subprocess.run([sys.executable, "-m", "ray.scripts.scripts", "stop", "--force"], capture_output=True, env=env)
-        write_json(marker, {"at": time.time(), "latest": latest_step(folder / "ckpt")})
+    total = planned_steps(folder, task)
+    latest = latest_step(ckpt)
+    if latest != total:
+        raise RuntimeError(f"GRPO ended at checkpoint {latest}, expected {total}. Keeping resume shards.")
+    means = val_means(folder / "val", strict=True)
+    if total not in means:
+        raise RuntimeError(f"no validation score for final GRPO checkpoint {total}")
+    if not (ckpt / f"global_step_{total}" / "actor").is_dir() and total not in exported_steps(models_dir, name):
+        raise RuntimeError(f"missing final GRPO checkpoint {total}")
+    lease.check()
+    write_json(marker, {"at": time.time(), "latest": total})
     thin(folder, models_dir, name, keep_latest=False)
     steps = exported_steps(models_dir, name)
-    means = val_means(folder / "val")
+    if not steps or steps[-1] != total:
+        raise RuntimeError(f"GRPO exports do not end at step {total}: {steps}")
     sel = select(means, steps)
     result = {"selected_step": sel, "last_step": max(steps), "exported_steps": steps,
               "val_mean": {str(k): v for k, v in sorted(means.items())}, "init": task["init"], "code": code}

@@ -195,19 +195,57 @@ def run_torchrun(folder, argv, *, grace=1800, poll=30, on_poll=None):
         raise
 
 
+def _sft_finished(folder, spec):
+    """A kill can land between the final EXPORT and DONE. Reuse only a full set of matching artifacts."""
+    marker = folder / "DONE.json"
+    root = Path(spec["export_dir"])
+    name = spec["name"]
+    if not marker.exists() and not (root / f"sft-{name}-final" / "EXPORT.json").exists():
+        return False
+    plan = read_json(folder / "plan.json", {})
+    total = plan.get("total_steps")
+    if not isinstance(total, int) or total <= 0 or _last_step(folder / "steps.jsonl") != total:
+        raise RuntimeError("SFT final marker without its planned sequence of updates")
+    if marker.exists() and read_json(marker, {}).get("steps") != total:
+        raise RuntimeError("SFT completion disagrees with the planned update count")
+    for fraction in spec["export_fracs"]:
+        suffix = "final" if fraction == 1.0 else f"f{fraction}"
+        out = root / f"sft-{name}-{suffix}"
+        info = read_json(out / "EXPORT.json", {})
+        saved = info.get("spec", {})
+        # The cluster may resolve the same pinned model to a different cache on a new node.
+        if (info.get("run") != name or info.get("step") != round(fraction * total)
+                or info.get("fraction") != fraction or any(saved.get(k) != v for k, v in spec.items()
+                    if k not in ("model", "data", "export_dir", "ckpt_minutes"))):
+            raise RuntimeError(f"missing or incompatible SFT export {out.name}")
+        shards = set(read_json(out / "model.safetensors.index.json", {}).get("weight_map", {}).values())
+        if not shards or not (out / "config.json").is_file() or any(
+                not (out / part).is_file() or (out / part).stat().st_size == 0 for part in shards):
+            raise RuntimeError(f"incomplete SFT export {out.name}")
+    if not marker.exists():
+        # Validate the whole journal before reconstructing the final marker, not just the last line.
+        with open(folder / "steps.jsonl", "rb") as log:
+            for i, line in enumerate(log):
+                if json.loads(line)["step"] != i:
+                    raise RuntimeError("incomplete SFT update log")
+        lease.check()
+        write_json(marker, {"steps": total, "at": time.time(), "recovered": True})
+    return True
+
+
 def _sft(work, runs, task, progress):
     import shutil
     import sys
     from . import children
     from .data import BASE_MODEL
-    from .evaluate import exported, model_dir
     from .models import resolve
     folder = task_dir(runs, task)
     spec = {**task["sft"], "name": task["name"], "model": str(resolve(*BASE_MODEL)), "data": str(Path(work) / "data" / "omi"),
             "export_dir": str(Path(work) / "models")}
+    lease.check()
     write_json(folder / "spec.json", spec)
     total = lambda: (read_json(folder / "plan.json", {}) or {}).get("total_steps", task.get("rows", 1))
-    if not (folder / "DONE.json").exists():
+    if not _sft_finished(folder, spec):
         gpus = children.gpu_ids()
         if not gpus:
             raise RuntimeError("no GPU visible")
@@ -215,10 +253,9 @@ def _sft(work, runs, task, progress):
                 "-m", "tailsft_rebuttal.sft", "--spec", folder / "spec.json"]
         with children.StopOnSignal(folder):
             run_torchrun(folder, argv, on_poll=lambda: progress(total=total(), done=_last_step(folder / "steps.jsonl")))
+        if not _sft_finished(folder, spec):
+            raise RuntimeError("SFT ended without a complete final export")
     names = [f"sft-{task['name']}-" + ("final" if f == 1.0 else f"f{f}") for f in spec["export_fracs"]]
-    missing = [n for n in names if not exported(model_dir(work, n))]
-    if missing:
-        raise RuntimeError(f"SFT finished without exports {missing}")
     lease.check()
     shutil.rmtree(folder / "ckpt", ignore_errors=True)
     progress(total=total(), done=total())
