@@ -77,3 +77,21 @@ python3 -m unittest discover -s tests
 
 ## Commits
 Author 33modeling. Messages start with `[Skip CI] [skip review]`. No Co-Authored-By or generated-by lines, no force push. Do not commit `runs`, models, data or `.cluster_env.local.sh`.
+
+<!-- local-model:begin -->
+## 로컬 모델에 맡겨 볼 일
+
+새 PC에서 Muse Glimmer 30B나 Qwen4-35B-A3B 같은 로컬 모델로 작업할 때 이 목록에서 고른다. 두 모델은 글과 이미지를 읽고 글만 쓴다. 이 저장소에서 돌려 본 기록은 아직 없으니(2026-12-29) 한 번에 한 가지만 맡기고, 위 규칙과 검사로 결과를 확인한다.
+
+- `src/tailsft_rebuttal/passk.py`의 `pass_at_k`에 전부 정답·전부 오답·k가 표본 수보다 큰 입력 시험 작성
+- `src/tailsft_rebuttal/status.py`의 `render` 출력에서 알 수 없는 값이 0으로 보이는 분기 찾기와 시험 추가
+- `docs/DESIGN.md`에 적은 비교군과 `src/tailsft_rebuttal/study.py`가 만드는 작업 목록 대조
+- `src/tailsft_rebuttal/resume.py`에서 도중에 멈춘 저장 파일을 읽는 경우의 버그 찾기와 `tests/test_fixes.py` 보강
+- `README.md`의 명령 설명과 `scripts/run.sh`의 실제 하위 명령·출력 위치 대조
+
+로컬 모델만으로 안 되는 일:
+
+- GPU 8장으로 도는 SFT·GRPO 학습과 생성 평가
+- 원 논문의 설정과 수치 확인
+- 사전 등록 시험의 판정과 결과 해석
+<!-- local-model:end -->
