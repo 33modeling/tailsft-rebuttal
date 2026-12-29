@@ -15,7 +15,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import lease, prompts
+from . import inference, lease, prompts
 from .children import INTERRUPTED, should_stop
 from .resume import EmergencyStop, append, read_lines, save_seconds
 
@@ -117,6 +117,8 @@ def generate(argv, stop):
         tok = llm.get_tokenizer()
         stop_ids = prompts.stop_token_ids(tok)
         chunk = max(1, int(os.environ.get("TAILSFT_REBUTTAL_GEN_CHUNK", sp.get("chunk_requests", 32))))
+        policy = out.with_suffix(".batch.json")
+        chunk = inference.batch_limit(policy, chunk)
         s = 0
         while s < len(left):
             if should_stop(folder) or stop.signal:
@@ -132,15 +134,26 @@ def generate(argv, stop):
                                              max_tokens=min(sp["max_tokens"], room), seed=request_seed(r["seed"], r["pid"]),
                                              stop_token_ids=stop_ids, skip_special_tokens=True))
             began = time.monotonic()
-            outs = llm.generate([TokensPrompt(prompt_token_ids=p) for p in ids], params, use_tqdm=False)
+            retry = False
+            try:
+                outs = llm.generate([TokensPrompt(prompt_token_ids=p) for p in ids], params, use_tqdm=False)
+            except RuntimeError as error:
+                chunk = inference.lower_limit(error, len(part), policy)
+                if chunk is None:
+                    raise
+                retry = True
+            if retry:
+                inference.release_unused()
+                continue
             elapsed = time.monotonic() - began
-            if len(outs) != len(part) or any(len(o.outputs) != sp["n"] for o in outs):
+            if outs is None or len(outs) != len(part) or any(len(o.outputs) != sp["n"] for o in outs):
                 raise RuntimeError("generation batch ended before all requested samples arrived")
             lease.check()
             began = time.monotonic()
             append(out, [{"pid": r["pid"], "seed": r["seed"], "setting": model.get("setting"), "prompt_tokens": len(p),
                           "texts": [c.text for c in o.outputs], "finish": [c.finish_reason for c in o.outputs],
                           "ntok": [len(c.token_ids) for c in o.outputs]} for r, p, o in zip(part, ids, outs)])
+            del outs
             print(f"shard {a.shard} model {model['key']}: {s + len(part)}/{len(left)}", flush=True)
             s += len(part)
             interval = save_seconds(cost=time.monotonic() - began)

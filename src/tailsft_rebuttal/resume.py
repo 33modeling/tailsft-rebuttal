@@ -14,6 +14,8 @@ import signal
 import time
 from pathlib import Path
 
+from . import h100_recovery as rec
+
 PREFIX = "TAILSFT_REBUTTAL"
 
 
@@ -45,7 +47,7 @@ class EmergencyStop:
 def read_lines(path):
     rows = []
     try:
-        text = Path(path).read_bytes()
+        text = rec.io_retry(Path(path).read_bytes)
     except FileNotFoundError:
         return rows
     for line in text.splitlines():
@@ -70,22 +72,35 @@ def append(path, rows):
         os.fsync(handle.fileno())
 
 
-def write_json(path, value):
+def write_json(path, value, *, guard=None):
+    return rec.io_retry(lambda: _write_json(path, value, guard), guard=guard)
+
+
+def _write_json(path, value, guard):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     import uuid
     tmp = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
-    with tmp.open("x") as handle:
-        json.dump(value, handle, indent=1, sort_keys=True)
-        handle.flush()
-        os.fsync(handle.fileno())
-    os.replace(tmp, path)
+    try:
+        with tmp.open("x") as handle:
+            json.dump(value, handle, indent=1, sort_keys=True)
+            handle.flush()
+            os.fsync(handle.fileno())
+        if guard:
+            guard()
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
 
 
 def read_json(path, default=None):
     try:
-        return json.loads(Path(path).read_text())
-    except (OSError, ValueError):
+        return json.loads(rec.io_retry(Path(path).read_bytes))
+    except (FileNotFoundError, ValueError):
         return default
 
 

@@ -186,7 +186,7 @@ def _init_ce(work, runs, task, progress):
     import numpy as np
     from . import children
     from .data import BASE_MODEL, Examples
-    from .initce import merge
+    from .initce import merge, saved
     from .models import resolve
     folder = task_dir(runs, task)
     d = Path(work) / "data" / "omi"
@@ -197,7 +197,7 @@ def _init_ce(work, runs, task, progress):
         gpus = children.gpu_ids()
         if not gpus:
             raise RuntimeError("no GPU visible")
-        count = lambda: len({r["i"] for f in folder.glob("shard-*.jsonl") for r in read_lines(f)})
+        count = lambda: len(saved(folder, n))
         progress(total=n, done=count())
         jobs = [(f"initce-{i}", [sys.executable, "-m", "tailsft_rebuttal.initce", "--data", d, "--model", model, "--folder", folder,
                                  "--shard", i, "--of", len(gpus)], dict(os.environ, CUDA_VISIBLE_DEVICES=g)) for i, g in enumerate(gpus)]
@@ -248,6 +248,8 @@ def _sft_finished(folder, spec):
         raise RuntimeError("SFT final marker without its planned sequence of updates")
     if marker.exists() and read_json(marker, {}).get("steps") != total:
         raise RuntimeError("SFT completion disagrees with the planned update count")
+    if "inputs" in plan and plan["inputs"] != checkpoints.inputs(spec):
+        raise RuntimeError("incompatible dataset for SFT finalization")
     for fraction in spec["export_fracs"]:
         suffix = "final" if fraction == 1.0 else f"f{fraction}"
         out = root / f"sft-{name}-{suffix}"
@@ -262,7 +264,7 @@ def _sft_finished(folder, spec):
         if not valid_weights(out):
             raise RuntimeError(f"incomplete SFT export {out.name}")
     try:
-        checkpoints.history_digest(folder / "steps.jsonl", total)
+        checkpoints.history_digest(folder / "steps.jsonl", total, final=True)
     except ValueError as error:
         raise RuntimeError("incomplete SFT update log") from error
     if not marker.exists():
@@ -333,4 +335,4 @@ def run(runs, task, code):
     else:
         raise ValueError(f"unknown task kind {kind}")
     lease.check()
-    write_json(folder / "COMPLETE.json", {"code": code, "at": time.time(), "result": result})
+    write_json(folder / "COMPLETE.json", {"code": code, "at": time.time(), "result": result}, guard=lease.check)

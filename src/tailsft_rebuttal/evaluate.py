@@ -96,7 +96,7 @@ def saved(out_dir, key, made_under, *, n=None, wanted=None):
     rows = []
     for f in sorted((Path(out_dir) / key).glob("shard-*.jsonl")):
         rows += read_lines(f)
-    seen, out = set(), []
+    seen, out = {}, []
     for r in rows:
         if n is not None and not complete_row(r, n):
             continue
@@ -104,8 +104,10 @@ def saved(out_dir, key, made_under, *, n=None, wanted=None):
         if r.get("setting") != made_under or (wanted is not None and k not in wanted):
             continue
         if k not in seen:
-            seen.add(k)
+            seen[k] = r
             out.append(r)
+        elif seen[k] != r:
+            raise RuntimeError(f"conflicting generations for {key}, problem/seed {k}")
     return out
 
 
@@ -114,6 +116,8 @@ def score_rows(folder, key, gens, gold, n, progress):
     target = folder / "scored" / f"{key}.jsonl"
     journal = target.with_suffix(".pending")
     by_id = {(g["pid"], g["seed"]): g for g in gens}
+    if len(by_id) != len(gens):
+        raise RuntimeError("duplicate generation identifiers during grading")
     version, verified = grader.version(), {}
     existing = read_lines(target)
     for records in (existing, read_lines(journal)):
@@ -125,7 +129,8 @@ def score_rows(folder, key, gens, gold, n, progress):
             if (pair in by_id and isinstance(correct, list) and len(correct) == n
                     and all(type(v) is bool for v in correct)
                     and all(row.get(k) == v for k, v in by_id[pair].items())):
-                verified[pair] = row
+                if verified.setdefault(pair, row) != row:
+                    raise RuntimeError(f"conflicting grades for {key}, problem/seed {pair}")
     left = [g for pair, g in by_id.items() if pair not in verified]
     chunk = max(1, 512 // n)
     with EmergencyStop() as stop:

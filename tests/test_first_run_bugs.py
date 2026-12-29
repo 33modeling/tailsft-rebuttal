@@ -388,13 +388,19 @@ class LostLeaseTest(Tmp):
         lease.set_current(la); self.addCleanup(lease.set_current, None)
         folder = self.tmp / "runs/sft/x"
         lb = []
-        threading.Timer(0.2, lambda: lb.append(self.take_over(la, b))).start()
+        takeover = threading.Timer(0.2, lambda: lb.append(self.take_over(la, b)))
+        takeover.start()
+        self.addCleanup(takeover.join, 20)
         t0 = time.monotonic()
         with mock.patch.object(children, "LEASE_CHECK", 0.1), self.assertRaises(lease.LeaseLost):
             children.run([("w", [sys.executable, "-c", "import time; time.sleep(60)"], dict(os.environ))], folder, poll=30)
         self.assertLess(time.monotonic() - t0, 20)
         self.assertFalse((folder / "STOP").exists(), "a STOP file would stop the new owner")
-        time.sleep(1.0); lb[0].release()
+        # An old owner can notice the replacement while the new owner is still syncing its files.
+        takeover.join(timeout=20)
+        self.assertFalse(takeover.is_alive())
+        self.assertEqual(len(lb), 1)
+        lb[0].release()
 
     def test_child_process_sees_the_loss(self):
         a, b = self.pair()

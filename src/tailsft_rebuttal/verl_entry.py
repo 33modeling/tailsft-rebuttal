@@ -11,7 +11,7 @@ import os
 from pathlib import Path
 import time
 
-from . import children, h100_ops as ops, lease
+from . import children, h100_ops as ops, lease, reliability
 from .resume import save_seconds, write_json
 
 
@@ -56,6 +56,7 @@ class Boundary:
         self.save()
         self.last = time.monotonic()
         self.cost = self.last - start
+        reliability.log_cost(self.folder, ckpt / f"global_step_{step}", self.cost)
         self.pending = False
         if step < self.total and (stop or children.should_stop(self.folder)):
             raise StopAtBoundary

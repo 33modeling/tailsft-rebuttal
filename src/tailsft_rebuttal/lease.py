@@ -189,7 +189,17 @@ class Leases:
         return any(host(w) != host(self.worker) for w in others) or (slot(last) == slot(self.worker) and bool(others))
 
     def stopped(self, task_id):
-        return self.failure_count(task_id) >= self.max_failures
+        count = self.failure_count(task_id)
+        if not count:
+            return False
+        rec = read_json(self._fail_path(task_id), {}) or {}
+        live = [f for f in rec.get("failures", []) if f.get("code") == self.code and not f.get("reopened")]
+        return count >= self.retry_limit(live)
+
+    def retry_limit(self, live):
+        from .h100_recovery import retry_limit
+        reason = next((f.get("error") for f in reversed(live) if not f.get("node_fault")), "")
+        return retry_limit(reason, self.max_failures)
 
     def record_failure(self, task_id, error):
         p = self._fail_path(task_id)
@@ -206,10 +216,11 @@ class Leases:
             rec = read_json(path, {}) or {}
             mine = [f for f in rec.get("failures", []) if f.get("code") == self.code]
             live = [f for f in mine if not f.get("reopened")]
-            if len(live) < self.max_failures:
+            if len(live) < self.retry_limit(live):
                 continue
             used = rec.setdefault("restarts", {}).get(self.code, 0)
-            if used >= max_restarts or str(live[-1].get("error")).startswith("GateStop"):
+            if (used >= max_restarts or str(live[-1].get("error")).startswith("GateStop")
+                    or self.retry_limit(live) < self.max_failures):
                 out["kept"] += 1
                 continue
             for f in live:

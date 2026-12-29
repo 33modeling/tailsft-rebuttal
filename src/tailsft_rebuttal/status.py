@@ -86,7 +86,7 @@ def write_progress(runs, cfg, leases):
         spec.loader.exec_module(progress)
         rs = rows(runs, cfg, leases)
         from .operations import publish
-        publish(runs, rs)
+        publish(runs, rs, cfg)
         attention = [f"{r['id']}: FAILED {r['failures']}x under this code" for r in rs if r["state"] == "FAILED"]
         attention += [f"{r['id']}: {r['starts']} starts without new rows" for r in rs if r["stuck"]]
         return progress.record_live(runs / "progress", code=leases.code, attention=attention, now=time.time(),

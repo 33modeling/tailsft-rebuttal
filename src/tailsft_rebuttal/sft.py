@@ -33,7 +33,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import checkpoints, drop, lease
+from . import checkpoints, drop, lease, reliability, rng_state
 from .children import INTERRUPTED, should_stop
 from .export import valid_export, write_hf
 from .initce import collate, example_ce
@@ -129,19 +129,28 @@ def save_ckpt(run_dir, step, model, opt, rank, spec=None):
     import torch.distributed.checkpoint as dcp
     from torch.distributed.checkpoint.state_dict import get_state_dict
     lease.check()
+    began = time.monotonic()
+    state = rng_state.capture()
+    world = dist.get_world_size() if dist.is_initialized() else 1
     msd, osd = get_state_dict(model, opt)
     generation = [uuid.uuid4().hex if rank == 0 else None]
     if dist.is_initialized():
         dist.broadcast_object_list(generation)
     d = Path(run_dir) / "ckpt" / f"step_{step:07d}_{generation[0]}"
     dcp.save({"model": msd, "optim": osd}, checkpoint_id=str(d))
+    rng_state.save(d, state, rank, world)
     if dist.is_initialized():
         dist.barrier()
     if rank == 0:
         lease.check()              # the save may have waited on the shared folder: never touch a new owner's checkpoints
-        checkpoints.publish_sft(d.parent, checkpoints.sft_record(d.parent, d.name, step, spec or {}))
+        record = checkpoints.sft_record(d.parent, d.name, step, spec or {})
+        if sum(k.startswith("rng-") for k in record["files"]) != world:
+            raise RuntimeError("SFT checkpoint missing RNG state")
+        checkpoints.publish_sft(d.parent, record)
+        reliability.log_cost(Path(run_dir), d, time.monotonic() - began)
     if dist.is_initialized():
         dist.barrier()
+    rng_state.restore(state)
 
 
 def load_ckpt(run_dir, model, opt, spec=None):
@@ -161,6 +170,9 @@ def load_ckpt(run_dir, model, opt, spec=None):
     state = {"model": msd, "optim": osd}
     dcp.load(state, checkpoint_id=str(Path(run_dir) / "ckpt" / latest["dir"]))
     set_state_dict(model, opt, model_state_dict=state["model"], optim_state_dict=state["optim"])
+    rng_state.load(Path(run_dir) / "ckpt" / latest["dir"], latest,
+                   dist.get_rank() if dist.is_initialized() else 0,
+                   dist.get_world_size() if dist.is_initialized() else 1)
     return int(latest["step"])
 
 
@@ -202,7 +214,7 @@ def train(spec, run_dir, emergency=None):
         tmp.write_text("".join(json.dumps(r, sort_keys=True) + "\n" for r in kept))
         os.replace(tmp, log)
         write_json(Path(run_dir) / "plan.json", {"total_steps": plan.total, "steps_per_epoch": plan.steps_per_epoch,
-                                                   "micro": plan.micro, "accum": plan.accum, "world": world,
+                                                   "micro": plan.micro, "accum": plan.accum, "world": world, "inputs": checkpoints.inputs(spec),
                                                    "exports": {str(k): v for k, v in exports.items()}, "start": start})
     pad = spec.get("pad_id", 0)
     test_stop = int(os.environ.get(TEST_STOP_AT, "-1"))
@@ -231,6 +243,8 @@ def train(spec, run_dir, emergency=None):
             s, c = example_ce(out.logits, lab.to(device))
             gs, gc = gather(s.detach().float()), gather(c.detach().float())
             cur = (gs / gc.clamp(min=1)).cpu().numpy()
+            if not np.isfinite(cur).all() or not (gc > 0).all().item():
+                raise RuntimeError(f"invalid example loss or empty target at step {step + 1}")
             keep = drop.keep_mask(spec["rule"], cur, init[rows], n, seed=spec["seed"], micro_step=plan.micro_step(step, micro))
             mk = torch.tensor(keep[rank * plan.micro:(rank + 1) * plan.micro], device=device, dtype=s.dtype)
             (s * mk).sum().backward()
@@ -246,6 +260,8 @@ def train(spec, run_dir, emergency=None):
         gn = torch.nn.utils.clip_grad_norm_(params, spec["clip"])
         if hasattr(gn, "full_tensor"):
             gn = gn.full_tensor()
+        if not np.isfinite(float(gn)):
+            raise RuntimeError(f"non-finite gradient norm at step {step + 1}")
         opt.step()
         opt.zero_grad(set_to_none=True)
         done = step + 1
