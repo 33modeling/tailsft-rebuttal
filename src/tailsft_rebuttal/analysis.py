@@ -15,7 +15,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import passk, study
+from . import passk, study, tasks
 from .resume import read_json, read_lines
 
 FAMILY, ALPHA = ("H1_random", "H1b_current", "H2_fewer_examples"), 0.05
@@ -30,11 +30,13 @@ def level5(work):
 
 
 def scored(runs, task_id):
-    d = Path(runs) / task_id / "scored"
-    files = sorted(d.glob("*.jsonl")) if d.exists() else []
-    if not files or not (Path(runs) / task_id / "COMPLETE.json").exists():
+    folder = Path(runs) / task_id
+    summary = read_json(folder / "summary.json")
+    task = summary.get("task") if isinstance(summary, dict) else None
+    if (not isinstance(task, dict) or task.get("id") != task_id or task.get("kind") != "eval"
+            or not tasks.is_done(runs, task)):
         return None
-    return {f.stem: read_lines(f) for f in files}
+    return {key: read_lines(folder / "scored" / f"{key}.jsonl") for key in summary["models"]}
 
 
 def values(runs, task_id, k, subset):
@@ -206,7 +208,7 @@ def tests(work, runs, cfg, prereg):
 def run_table(runs, cfg, l5):
     lines = []
     for t in cfg["tasks"]:
-        if t["kind"] != "eval":
+        if t["kind"] != "eval" or not tasks.is_done(runs, t):
             continue
         s = read_json(Path(runs) / t["id"] / "summary.json")
         if not s:
@@ -237,6 +239,13 @@ def report(work, runs, cfg, status_text):
                      if isinstance(plan, dict) and {"inputs", "rows"} <= plan.keys() else {})
             sel = done["result"]["selected_step"] if is_done(runs, t) else None
             lines.append(f"{t['id']}: selected {sel} " + " ".join(f"{k}:{v:.3f}" for k, v in sorted(means.items())))
+            train = done["result"]["train_reward"] if sel is not None else {}
+            series = " ".join(f"{k}:{train[k]}" for k in sorted(train, key=int))
+            lines.append(f"{t['id']}: training-batch mean reward " + (series or "not verified"))
+            if sel is not None:
+                heldout = done["result"]["heldout_reward"]
+                lines.append(f"{t['id']}: fixed held-out mean reward " +
+                             " ".join(f"{k}:{heldout[k]}" for k in sorted(heldout, key=int)))
     lines += ["", "== preregistered tests (configs/prereg.json; difference = first arm minus second, percentage points)"]
     try:
         res = tests(work, runs, cfg, prereg)

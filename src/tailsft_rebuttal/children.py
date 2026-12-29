@@ -51,7 +51,7 @@ class StopOnSignal:
 
     def __enter__(self):
         stop_file(self.folder).unlink(missing_ok=True)
-        for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGUSR1):
             self._old[s] = signal.signal(s, self._on)
         return self
 

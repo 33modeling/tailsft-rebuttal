@@ -51,9 +51,7 @@ class Recovery(unittest.TestCase):
         return p.start()
 
     def checkpoint(self, n):
-        (self.ckpt / f"global_step_{n}/actor").mkdir(parents=True)
-        self.pointer.write_text(str(n))
-        fixture.validation(self.val / f"{n}.jsonl", n)
+        fixture.checkpoint(self.folder, n)
 
     def go(self, code="new"):
         tasks.run(self.runs, self.task, code)
@@ -246,8 +244,7 @@ class Recovery(unittest.TestCase):
         self.assertEqual(self.pointer.read_text(), "")
         def finish(*args, **kwargs):
             self.assertEqual(grpo.latest_step(self.ckpt), 18)
-            self.pointer.write_text("36")
-            fixture.validation(self.val / "36.jsonl", 36)
+            self.checkpoint(36)
         self.run_child.side_effect = finish
         self.assertEqual(self.go()["exported_steps"], [18, 36])
 

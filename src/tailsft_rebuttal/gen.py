@@ -17,7 +17,7 @@ from pathlib import Path
 
 from . import lease, prompts
 from .children import INTERRUPTED, should_stop
-from .resume import append, read_lines
+from .resume import EmergencyStop, append, read_lines, save_seconds
 
 
 FAKE = "TAILSFT_REBUTTAL_FAKE_GEN"   # tests only: a stand-in for vLLM that writes deterministic answers
@@ -72,12 +72,25 @@ def shard_rows(rows, shard, of):
     return [r for k, r in enumerate(rows) if k % of == shard]
 
 
-def todo(rows, done, setting=None):
-    have = {(r["pid"], r["seed"]) for r in done if r.get("setting") == setting}
+def complete_row(r, n):
+    return (isinstance(r, dict) and isinstance(r.get("pid"), (int, str)) and type(r.get("seed")) is int
+            and all(isinstance(r.get(k), list) and len(r[k]) == n for k in ("texts", "finish", "ntok"))
+            and all(isinstance(t, str) for t in r["texts"])
+            and all(f in ("stop", "length") for f in r["finish"])
+            and all(type(length) is int and length >= 0 for length in r["ntok"]))
+
+
+def todo(rows, done, setting=None, n=None):
+    have = {(r["pid"], r["seed"]) for r in done if (n is None or complete_row(r, n)) and r.get("setting") == setting}
     return [r for r in rows if (r["pid"], r["seed"]) not in have]
 
 
 def main(argv=None):
+    with EmergencyStop() as stop:
+        return generate(argv, stop)
+
+
+def generate(argv, stop):
     ap = argparse.ArgumentParser()
     ap.add_argument("--spec", required=True)
     ap.add_argument("--shard", type=int, required=True)
@@ -88,11 +101,11 @@ def main(argv=None):
     mine = shard_rows(spec["rows"], a.shard, a.of)
     for model in spec["models"]:
         out = Path(spec["out_dir"]) / model["key"] / f"shard-{a.shard}.jsonl"
-        left = todo(mine, read_lines(out), model.get("setting"))
+        left = todo(mine, read_lines(out), model.get("setting"), sp["n"])
         print(f"shard {a.shard}/{a.of} model {model['key']}: {len(left)} of {len(mine)} rows left", flush=True)
         if not left:
             continue
-        if should_stop(folder):
+        if should_stop(folder) or stop.signal:
             return INTERRUPTED
         if os.environ.get(FAKE):
             LLM, SamplingParams, TokensPrompt = _fake()
@@ -104,8 +117,9 @@ def main(argv=None):
         tok = llm.get_tokenizer()
         stop_ids = prompts.stop_token_ids(tok)
         chunk = max(1, int(os.environ.get("TAILSFT_REBUTTAL_GEN_CHUNK", sp.get("chunk_requests", 32))))
-        for s in range(0, len(left), chunk):
-            if should_stop(folder):
+        s = 0
+        while s < len(left):
+            if should_stop(folder) or stop.signal:
                 return INTERRUPTED
             part = left[s:s + chunk]
             ids = [tok(prompts.prompt_text(tok, r["user"]), add_special_tokens=False)["input_ids"] for r in part]
@@ -117,12 +131,23 @@ def main(argv=None):
                 params.append(SamplingParams(n=sp["n"], temperature=sp["temperature"], top_p=sp["top_p"],
                                              max_tokens=min(sp["max_tokens"], room), seed=request_seed(r["seed"], r["pid"]),
                                              stop_token_ids=stop_ids, skip_special_tokens=True))
+            began = time.monotonic()
             outs = llm.generate([TokensPrompt(prompt_token_ids=p) for p in ids], params, use_tqdm=False)
+            elapsed = time.monotonic() - began
+            if len(outs) != len(part) or any(len(o.outputs) != sp["n"] for o in outs):
+                raise RuntimeError("generation batch ended before all requested samples arrived")
             lease.check()
+            began = time.monotonic()
             append(out, [{"pid": r["pid"], "seed": r["seed"], "setting": model.get("setting"), "prompt_tokens": len(p),
                           "texts": [c.text for c in o.outputs], "finish": [c.finish_reason for c in o.outputs],
                           "ntok": [len(c.token_ids) for c in o.outputs]} for r, p, o in zip(part, ids, outs)])
             print(f"shard {a.shard} model {model['key']}: {s + len(part)}/{len(left)}", flush=True)
+            s += len(part)
+            interval = save_seconds(cost=time.monotonic() - began)
+            if elapsed > interval:
+                chunk = max(1, int(len(part) * interval / elapsed))
+            if stop.signal:
+                return INTERRUPTED
         del llm
         import gc
         gc.collect()

@@ -11,6 +11,7 @@ from pathlib import Path
 
 from . import lease as L
 from . import node_lock
+from . import operations
 from . import status as S
 from . import tasks as T
 from .gate import GateStop
@@ -55,8 +56,9 @@ def main(argv=None):
     leases = Leases(runs, code=os.environ.get(f"{PREFIX}_CODE", "unknown"),
                     stale=float(os.environ.get(f"{PREFIX}_STALE", "900")))
     if a.cmd == "status":
-        print(S.render(runs, cfg, leases, full=a.full))
         S.write_progress(runs, cfg, leases)
+        print(operations.ops.summary(runs.parent))
+        print(S.render(runs, cfg, leases, full=a.full))
         if a.require_complete:
             return completion_status(runs, cfg)
     elif a.cmd == "report":
@@ -76,7 +78,8 @@ def main(argv=None):
                 lines.append(f"{t['id']}: {len(final)} rows" + (f", passed {ok}" if "min_ok" in t else ""))
             text = "\n".join(lines) + "\n"
         S.write_progress(runs, cfg, leases)
-        out.write_text(text.rstrip("\n") + "\n\n== progress\n" + S.progress_lines(runs))
+        out.write_text(text.rstrip("\n") + "\n" + operations.ops.summary(runs.parent)
+                       + "\n\n== progress\n" + S.progress_lines(runs))
         print(out)
     elif a.cmd == "restart-failed":
         n = leases.restart_failed()
@@ -116,11 +119,15 @@ def _worker(runs, cfg, leases, wait):
     while True:
         ran = False
         # 방금 실패한 종류는 뒤로: 한 종류의 코드 오류 때문에 멀쩡한 노드가 멈추지 않게 다른 종류를 먼저 한다
-        for t in sorted(cfg["tasks"], key=lambda t: (t["kind"] in row.values(), t["id"] in row)):
+        budget = operations.ops.remaining_seconds()
+        for t in operations.ordered(runs, cfg["tasks"], row, leases, budget):
             if T.is_done(runs, t) or leases.stopped(t["id"]) or T.blocked(runs, t, by_id):
                 continue
             if leases.left_to_others(t["id"]):
                 continue
+            if operations.ops.remaining_seconds() == 0:
+                print("deadline exceeded, leaving pending work to the next worker", flush=True)
+                return 130
             lease = leases.acquire(t["id"])
             if lease is None:
                 continue
@@ -128,7 +135,8 @@ def _worker(runs, cfg, leases, wait):
             L.set_current(lease)
             print(f"{time.strftime('%H:%M:%S')} {leases.worker} start {t['id']}", flush=True)
             try:
-                T.run(runs, t, leases.code)
+                with operations.track(runs, t, leases.code):
+                    T.run(runs, t, leases.code)
                 print(f"{time.strftime('%H:%M:%S')} done {t['id']}", flush=True)
                 row.clear()
             except LeaseLost as e:            # 새 주인이 이어서 한다: 실패도 완료도 적지 않는다
@@ -156,7 +164,7 @@ def _worker(runs, cfg, leases, wait):
                 print(f"NODE STOPPED {leases.worker}: {len(row)} different tasks failed in a row and none finished in "
                       f"between ({', '.join(row)}); see runs/.failures/", flush=True)
                 return 1
-            if t["id"] in row:
+            if t["id"] in row or (wait and budget is not None):
                 break              # 순서를 다시 정한다
         def dead(t):  # 끝날 수 없는 작업: 멈췄거나, 기다리는 작업이 멈춤
             return leases.stopped(t["id"]) or any(dead(by_id[x]) for x in t.get("after", []))

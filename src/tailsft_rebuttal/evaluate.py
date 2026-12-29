@@ -10,13 +10,15 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import sys
 import time
 from pathlib import Path
 
-from . import children, gate, grader, lease, passk, prompts, study
+from . import checkpoints, children, gate, grader, lease, passk, prompts, study
 from .grader import grade_many, parse_answer
-from .resume import append, read_json, read_lines, write_json
+from .resume import EmergencyStop, Interrupted, append, read_json, read_lines, save_seconds, write_json
+from .gen import complete_row
 
 
 def model_dir(work, name):
@@ -90,19 +92,80 @@ def setting(key, path, rows, b):
     return hashlib.sha256(json.dumps(what, sort_keys=True).encode()).hexdigest()[:16]
 
 
-def saved(out_dir, key, made_under):
+def saved(out_dir, key, made_under, *, n=None, wanted=None):
     rows = []
     for f in sorted((Path(out_dir) / key).glob("shard-*.jsonl")):
         rows += read_lines(f)
     seen, out = set(), []
     for r in rows:
+        if n is not None and not complete_row(r, n):
+            continue
         k = (r["pid"], r["seed"])
-        if r.get("setting") != made_under:
+        if r.get("setting") != made_under or (wanted is not None and k not in wanted):
             continue
         if k not in seen:
             seen.add(k)
             out.append(r)
     return out
+
+
+def score_rows(folder, key, gens, gold, n, progress):
+    """Keep completed (problem, seed) groups across grading stops. Publish a complete ordered file atomically."""
+    target = folder / "scored" / f"{key}.jsonl"
+    journal = target.with_suffix(".pending")
+    by_id = {(g["pid"], g["seed"]): g for g in gens}
+    version, verified = grader.version(), {}
+    existing = read_lines(target)
+    for records in (existing, read_lines(journal)):
+        for row in records:
+            if not complete_row(row, n) or row.get("grader") != version:
+                continue
+            pair = row["pid"], row["seed"]
+            correct = row.get("correct")
+            if (pair in by_id and isinstance(correct, list) and len(correct) == n
+                    and all(type(v) is bool for v in correct)
+                    and all(row.get(k) == v for k, v in by_id[pair].items())):
+                verified[pair] = row
+    left = [g for pair, g in by_id.items() if pair not in verified]
+    chunk = max(1, 512 // n)
+    with EmergencyStop() as stop:
+        while left:
+            lease.check()
+            if stop.signal or children.should_stop(folder):
+                raise Interrupted(stop.signal or "STOP")
+            batch = left[:chunk]
+            pairs = [(gold[r["pid"]], t) for r in batch for t in r["texts"]]
+            log = lambda i, pr: append(folder / "verify-timeouts.jsonl", [{"at": time.time(), "model": key,
+                                                                          "gold": pr[0], "tail": pr[1][-400:]}])
+            began = time.monotonic()
+            ok = grade_many(pairs, on_timeout=log)
+            elapsed = time.monotonic() - began
+            if len(ok) != len(pairs) or any(type(x) is not bool for x in ok):
+                raise RuntimeError("incomplete grading batch")
+            scored = [{**r, "correct": ok[i*n:(i+1)*n], "grader": version} for i, r in enumerate(batch)]
+            lease.check()
+            began = time.monotonic()
+            append(journal, scored)
+            interval = save_seconds(cost=time.monotonic() - began)
+            verified.update({(r["pid"], r["seed"]): r for r in scored})
+            del left[:len(batch)]
+            progress(stage=f"grade/{key}", total=len(gens), done=len(verified), saved=True)
+            if stop.signal or children.should_stop(folder):
+                raise Interrupted(stop.signal or "STOP")
+            if elapsed > interval:
+                chunk = max(1, int(len(batch) * interval / elapsed))
+    ordered = [verified[k] for k in by_id]
+    if journal.exists() or existing != ordered:
+        lease.check()
+        temp = target.with_suffix(f".{os.getpid()}.tmp")
+        temp.unlink(missing_ok=True)
+        append(temp, ordered)
+        if read_lines(temp) != ordered:
+            raise RuntimeError("scored rows changed during publication")
+        lease.check()
+        os.replace(temp, target)
+        journal.unlink(missing_ok=True)
+    return ordered
 
 
 def summarize(scored, probs, b):
@@ -135,41 +198,35 @@ def run(work, runs, task, code, progress):
     out_dir = folder / "gen"
     total = len(rows) * len(models)
     made = {k: setting(k, p, rows, b) for k, p in models}
-    count = lambda: sum(len(saved(out_dir, k, made[k])) for k, _ in models)
+    wanted = {(r["pid"], r["seed"]) for r in rows}
+    if not wanted or len(wanted) != len(rows):
+        raise ValueError("empty or repeated evaluation problem/seed identifiers")
+    generated = lambda k: saved(out_dir, k, made[k], n=b["n"], wanted=wanted)
+    count = lambda: sum(len(generated(k)) for k, _ in models)
     progress(total=total, done=count())
     with children.StopOnSignal(folder):
         for key, path in models:
-            if len(saved(out_dir, key, made[key])) >= len(rows):
+            have = {(g["pid"], g["seed"]) for g in generated(key)}
+            if len(have) == len(rows):
                 continue
             spec = folder / f"spec-{key}.json"
-            write_json(spec, {"models": [{"key": key, "path": path, "setting": made[key]}], "rows": rows, "sampling": b,
+            pending = [r for r in rows if (r["pid"], r["seed"]) not in have]
+            lease.check()
+            write_json(spec, {"models": [{"key": key, "path": path, "setting": made[key]}], "rows": pending, "sampling": b,
                               "out_dir": str(out_dir), "folder": str(folder)})
             gpus = children.gpu_ids()
             if not gpus:
                 raise RuntimeError("no GPU visible")
-            import os
             jobs = [(f"gen-{key}-{i}", [sys.executable, "-m", "tailsft_rebuttal.gen", "--spec", spec, "--shard", i, "--of", len(gpus)],
                      dict(os.environ, CUDA_VISIBLE_DEVICES=g)) for i, g in enumerate(gpus)]
             children.run(jobs, folder, grace=900, poll=10, on_poll=lambda: progress(total=total, done=count()))
     progress(total=total, done=count())
     results = {}
     for key, _ in models:
-        gens = saved(out_dir, key, made[key])
-        if len(gens) < len(rows):
+        gens = generated(key)
+        if len(gens) != len(rows):
             raise RuntimeError(f"{task['id']} {key}: {len(gens)} of {len(rows)} rows generated")
-        scored_path = folder / "scored" / f"{key}.jsonl"
-        scored = [r for r in read_lines(scored_path) if (r.get("setting"), r.get("grader")) == (made[key], grader.version())]
-        if len(scored) < len(gens):
-            pairs = [(gold[r["pid"]], t) for r in gens for t in r["texts"]]
-            log = lambda i, pr: append(folder / "verify-timeouts.jsonl", [{"at": time.time(), "model": key, "gold": pr[0], "tail": pr[1][-400:]}])
-            ok = grade_many(pairs, on_timeout=log)
-            lease.check()
-            scored, k = [], 0
-            for r in gens:
-                n = len(r["texts"])
-                scored.append({**r, "correct": ok[k:k + n], "grader": grader.version()}); k += n
-            scored_path.unlink(missing_ok=True)
-            append(scored_path, scored)
+        scored = score_rows(folder, key, gens, gold, b["n"], progress)
         results[key] = summarize(scored, probs, b)
         if task.get("gate"):
             flat = [{"ok": parse_answer(t) is not None, "raw": t[-300:]} for r in scored for t in r["texts"]]
@@ -177,5 +234,25 @@ def run(work, runs, task, code, progress):
             if stop or results[key]["boxed_rate"] < task["gate"]["min_ok"]:
                 raise gate.GateStop(stop or f"boxed answer in {results[key]['boxed_rate']:.1%} of pilot samples < {task['gate']['min_ok']:.0%}")
     lease.check()
-    write_json(folder / "summary.json", {"task": task, "sampling": b, "models": results, "code": code})
+    files = {k: checkpoints.file_id(folder / "scored" / f"{k}.jsonl") for k in results}
+    write_json(folder / "summary.json", {"task": task, "sampling": b, "models": results, "code": code,
+                                        "rows_per_model": len(rows), "grader": grader.version(), "files": files})
     return results
+
+
+def complete(folder, task, result):
+    summary = read_json(folder / "summary.json")
+    if not isinstance(summary, dict) or summary.get("task") != task or summary.get("models") != result:
+        return False
+    b = sampling(task)
+    rows = summary.get("rows_per_model")
+    files = summary.get("files")
+    if (summary.get("sampling") != b or summary.get("grader") != grader.version()
+            or type(rows) is not int or rows <= 0 or not isinstance(files, dict) or files.keys() != result.keys()):
+        return False
+    try:
+        return all(isinstance(r, dict) and r.get("samples") == b["n"] * rows
+                   and files[k] == checkpoints.file_id(folder / "scored" / f"{k}.jsonl")
+                   for k, r in result.items())
+    except OSError:
+        return False

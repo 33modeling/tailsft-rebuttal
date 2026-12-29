@@ -436,10 +436,7 @@ class GrpoLastStepTest(Tmp):
         def verl(jobs, f, **kw):
             last = (grpo.latest_step(folder / "ckpt") or 263) + 1
             starts.append(last)
-            (folder / f"ckpt/global_step_{last}/actor").mkdir(parents=True)
-            (folder / "ckpt/latest_checkpointed_iteration.txt").write_text(str(last))
-            (folder / "val").mkdir(exist_ok=True)
-            fixture.validation(folder / f"val/{last}.jsonl", last)
+            fixture.checkpoint(folder, last)
             with open(folder / "logs/verl.log", "a") as h:      # three overlong prompts fewer: 264 steps, not 267
                 h.write("(TaskRunner pid=9) Total training steps: 264\n")
             if len(starts) == 1:

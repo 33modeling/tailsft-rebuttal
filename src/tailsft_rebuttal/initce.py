@@ -9,13 +9,14 @@ from __future__ import annotations
 
 import argparse
 import sys
+import time
 from pathlib import Path
 
 import numpy as np
 
 from . import lease
 from .children import INTERRUPTED, should_stop
-from .resume import append, read_lines
+from .resume import EmergencyStop, append, read_lines, save_seconds
 
 
 def example_ce(logits, labels):
@@ -62,6 +63,11 @@ def batches(lengths, idx, max_tokens):
 
 
 def main(argv=None):
+    with EmergencyStop() as stop:
+        return score(argv, stop)
+
+
+def score(argv, stop):
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", required=True)
     ap.add_argument("--model", required=True)
@@ -75,7 +81,7 @@ def main(argv=None):
     from .data import Examples
     ex = Examples(a.data)
     out = Path(a.folder) / f"shard-{a.shard}.jsonl"
-    have = {r["i"] for r in read_lines(out)}
+    have = {r["i"] for f in Path(a.folder).glob("shard-*.jsonl") for r in read_lines(f) if np.isfinite(r["ce"])}
     mine = [i for i in range(len(ex)) if i % a.of == a.shard and i not in have]
     print(f"shard {a.shard}: {len(mine)} rows left", flush=True)
     if not mine:
@@ -86,9 +92,10 @@ def main(argv=None):
     model = AutoModelForCausalLM.from_pretrained(a.model, torch_dtype=torch.bfloat16 if dev.type == "cuda" else torch.float32,
                                                  attn_implementation="sdpa", local_files_only=True).to(dev).eval()
     pad = tok.pad_token_id if tok.pad_token_id is not None else 0
-    pending = []
+    pending, last, interval = [], time.monotonic(), save_seconds()
     for n, b in enumerate(batches(lengths, mine, a.tokens)):
-        if should_stop(a.folder):
+        if should_stop(a.folder) or stop.signal:
+            lease.check()
             append(out, pending)
             return INTERRUPTED
         inp, lab, att = collate([ex.get(i) for i in b], pad)
@@ -96,12 +103,16 @@ def main(argv=None):
             logits = model(input_ids=inp.to(dev), attention_mask=att.to(dev)).logits
             s, c = example_ce(logits, lab.to(dev))
         pending += [{"i": int(i), "ce": float(x) / max(1, int(y)), "n": int(y)} for i, x, y in zip(b, s.tolist(), c.tolist())]
-        if len(pending) >= 2000:
+        if len(pending) >= 2000 or time.monotonic() - last >= interval:
             lease.check()
+            began = time.monotonic()
             append(out, pending); pending = []
+            last = time.monotonic()
+            interval = save_seconds(cost=last - began)
             print(f"shard {a.shard}: batch {n}", flush=True)
+    lease.check()
     append(out, pending)
-    return 0
+    return INTERRUPTED if stop.signal else 0
 
 
 def merge(folder, n_rows):

@@ -17,15 +17,36 @@ from pathlib import Path
 PREFIX = "TAILSFT_REBUTTAL"
 
 
-def save_seconds():
-    return float(os.environ.get(f"{PREFIX}_SAVE_SECONDS", "3600"))
+def save_seconds(default=3600, cost=None):
+    from . import h100_ops as ops
+    requested = min(default, float(os.environ.get(f"{PREFIX}_SAVE_SECONDS", default)))
+    return 0 if requested <= 0 else min(requested, ops.interval(default=requested, save_seconds=cost))
+
+
+class EmergencyStop:
+    """Direct signals to a rank or a grading process request a save at the next safe boundary."""
+    def __init__(self):
+        self.signal = None
+        self._old = {}
+
+    def __enter__(self):
+        for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGUSR1):
+            self._old[sig] = signal.signal(sig, self._stop)
+        return self
+
+    def _stop(self, signum, frame):
+        self.signal = signal.Signals(signum).name
+
+    def __exit__(self, *exc):
+        for sig, handler in self._old.items():
+            signal.signal(sig, handler)
 
 
 def read_lines(path):
     rows = []
     try:
-        text = Path(path).read_text()
-    except OSError:
+        text = Path(path).read_bytes()
+    except FileNotFoundError:
         return rows
     for line in text.splitlines():
         try:
@@ -52,8 +73,12 @@ def append(path, rows):
 def write_json(path, value):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(value, indent=1, sort_keys=True))
+    import uuid
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
+    with tmp.open("x") as handle:
+        json.dump(value, handle, indent=1, sort_keys=True)
+        handle.flush()
+        os.fsync(handle.fileno())
     os.replace(tmp, path)
 
 
@@ -100,7 +125,7 @@ class Saver:
         self.signal = signal.Signals(signum).name
 
     def __enter__(self):
-        for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGUSR1):
             self._old[s] = signal.signal(s, self._on_signal)
         return self
 

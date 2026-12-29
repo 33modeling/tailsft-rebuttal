@@ -26,18 +26,18 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import shutil
+import uuid
 import sys
 import time
 from pathlib import Path
 
 import numpy as np
 
-from . import drop, lease
+from . import checkpoints, drop, lease
 from .children import INTERRUPTED, should_stop
-from .export import write_hf
+from .export import valid_export, write_hf
 from .initce import collate, example_ce
-from .resume import read_json, read_lines, write_json
+from .resume import EmergencyStop, read_lines, save_seconds, write_json
 
 import datetime as _dt
 
@@ -124,29 +124,37 @@ def build(spec, world, device):
     return model, opt
 
 
-def save_ckpt(run_dir, step, model, opt, rank):
+def save_ckpt(run_dir, step, model, opt, rank, spec=None):
     import torch.distributed as dist
     import torch.distributed.checkpoint as dcp
     from torch.distributed.checkpoint.state_dict import get_state_dict
+    lease.check()
     msd, osd = get_state_dict(model, opt)
-    d = Path(run_dir) / "ckpt" / f"step_{step:07d}"
+    generation = [uuid.uuid4().hex if rank == 0 else None]
+    if dist.is_initialized():
+        dist.broadcast_object_list(generation)
+    d = Path(run_dir) / "ckpt" / f"step_{step:07d}_{generation[0]}"
     dcp.save({"model": msd, "optim": osd}, checkpoint_id=str(d))
     if dist.is_initialized():
         dist.barrier()
     if rank == 0:
         lease.check()              # the save may have waited on the shared folder: never touch a new owner's checkpoints
-        write_json(Path(run_dir) / "ckpt" / "latest.json", {"step": step, "dir": d.name, "at": time.time()})
-        for old in (Path(run_dir) / "ckpt").glob("step_*"):
-            if old.name != d.name:
-                shutil.rmtree(old, ignore_errors=True)
+        checkpoints.publish_sft(d.parent, checkpoints.sft_record(d.parent, d.name, step, spec or {}))
     if dist.is_initialized():
         dist.barrier()
 
 
-def load_ckpt(run_dir, model, opt):
+def load_ckpt(run_dir, model, opt, spec=None):
+    import torch.distributed as dist
     import torch.distributed.checkpoint as dcp
     from torch.distributed.checkpoint.state_dict import get_state_dict, set_state_dict
-    latest = read_json(Path(run_dir) / "ckpt" / "latest.json")
+    # Rank zero verifies file hashes once. Other ranks must see the same choice.
+    latest = [None]
+    if not dist.is_initialized() or dist.get_rank() == 0:
+        latest[0] = checkpoints.choose_sft(Path(run_dir) / "ckpt", spec or {})
+    if dist.is_initialized():
+        dist.broadcast_object_list(latest)
+    latest = latest[0]
     if not latest:
         return 0
     msd, osd = get_state_dict(model, opt)
@@ -161,7 +169,7 @@ def export(spec, model, step, frac, rank):
     from torch.distributed.checkpoint.state_dict import StateDictOptions, get_model_state_dict
     name = f"sft-{spec['name']}-" + ("final" if frac == 1.0 else f"f{frac}")
     out = Path(spec["export_dir"]) / name
-    if (out / "EXPORT.json").is_file():
+    if valid_export(out):
         return
     sd = get_model_state_dict(model, options=StateDictOptions(full_state_dict=True, cpu_offload=True))
     if rank == 0:
@@ -172,7 +180,7 @@ def export(spec, model, step, frac, rank):
         dist.barrier()
 
 
-def train(spec, run_dir):
+def train(spec, run_dir, emergency=None):
     import torch
     import torch.distributed as dist
     rank, world = _dist()
@@ -185,10 +193,11 @@ def train(spec, run_dir):
     plan = Plan(len(ex), world=world, selection=spec["selection_batch"], batch=spec["batch"], epochs=spec["epochs"], seed=spec["seed"])
     exports = export_steps(plan.total, spec["export_fracs"])
     model, opt = build(spec, world, device)
-    start = load_ckpt(run_dir, model, opt)
+    start = load_ckpt(run_dir, model, opt, spec)
     log = Path(run_dir) / "steps.jsonl"
     if rank == 0:
-        kept = [r for r in read_lines(log) if r["step"] < start]
+        lease.check()
+        kept = read_lines(log)[:start]
         tmp = log.with_name(log.name + ".tmp")
         tmp.write_text("".join(json.dumps(r, sort_keys=True) + "\n" for r in kept))
         os.replace(tmp, log)
@@ -197,7 +206,8 @@ def train(spec, run_dir):
                                                    "exports": {str(k): v for k, v in exports.items()}, "start": start})
     pad = spec.get("pad_id", 0)
     test_stop = int(os.environ.get(TEST_STOP_AT, "-1"))
-    last_save = time.monotonic()
+    last_save, last_step = time.monotonic(), start
+    interval = save_seconds(default=60 * spec["ckpt_minutes"])
     params = [p for p in model.parameters() if p.requires_grad]
 
     def gather(t):
@@ -247,13 +257,15 @@ def train(spec, run_dir):
                                     "gnorm": float(gn), "at": time.time(), "sel": sel_log}, sort_keys=True) + "\n")
         if done in exports:
             export(spec, model, done, exports[done], rank)
-        flags = torch.tensor([float(should_stop(run_dir) or done == test_stop),
-                              float(time.monotonic() - last_save > 60 * spec["ckpt_minutes"])], device=device)
+        flags = torch.tensor([float(should_stop(run_dir) or done == test_stop or bool(emergency and emergency.signal)),
+                              float(time.monotonic() - last_save >= interval or done - last_step >= 25)], device=device)
         if dist.is_initialized():
             dist.all_reduce(flags, op=dist.ReduceOp.MAX)
         if done < plan.total and (flags[0] > 0 or flags[1] > 0):
-            save_ckpt(run_dir, done, model, opt, rank)
-            last_save = time.monotonic()
+            began = time.monotonic()
+            save_ckpt(run_dir, done, model, opt, rank, spec)
+            last_save, last_step = time.monotonic(), done
+            interval = save_seconds(default=60 * spec["ckpt_minutes"], cost=last_save - began)
             if flags[0] > 0:
                 if rank == 0:
                     write_json(Path(run_dir) / STOPPED, {"step": done, "at": time.time()})
@@ -269,7 +281,8 @@ def main(argv=None):
     ap.add_argument("--spec", required=True)
     a = ap.parse_args(argv)
     spec = json.loads(Path(a.spec).read_text())
-    rc = train(spec, Path(a.spec).parent)
+    with EmergencyStop() as emergency:
+        rc = train(spec, Path(a.spec).parent, emergency)
     try:
         import torch.distributed as dist
         if dist.is_initialized():

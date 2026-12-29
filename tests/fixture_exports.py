@@ -31,3 +31,17 @@ def plan():
 def validation(path, step, count=4, prompt="p"):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text((json.dumps({"input": prompt, "step": step, "score": 1}) + "\n") * count)
+
+
+def checkpoint(folder, step, *, world=1):
+    root = folder / f"ckpt/global_step_{step}"
+    (root / "actor").mkdir(parents=True, exist_ok=True)
+    (root / "data.pt").write_bytes(b"loader")
+    for rank in range(world):
+        for kind in ("model", "optim", "extra_state"):
+            (root / f"actor/{kind}_world_size_{world}_rank_{rank}.pt").write_bytes(b"shard")
+    for i in [*range(18, step, 18), step]:
+        if not (folder / f"val/{i}.jsonl").exists():
+            validation(folder / f"val/{i}.jsonl", i)
+        write_json(folder / f"train-rewards/{i}.json", {"step": i, "mean": 0.25})
+    (root.parent / "latest_checkpointed_iteration.txt").write_text(str(step))

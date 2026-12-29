@@ -12,7 +12,7 @@ import re
 import time
 from pathlib import Path
 
-from . import gate, lease
+from . import checkpoints, gate, lease, operations
 from .resume import Interrupted, Saver, read_json, read_lines, unique, write_json
 
 PREFIX = "TAILSFT_REBUTTAL"
@@ -47,11 +47,26 @@ def is_done(runs, task):
     if task["kind"] == "grpo":
         from .grpo import complete_result
         return complete_result(folder, task, models, result)
+    if task["kind"] == "eval":
+        from .evaluate import complete
+        return complete(folder, task, result)
     if task["kind"] == "sft":
         from .export import valid_export
         names = [f"sft-{task['name']}-" + ("final" if f == 1.0 else f"f{f}") for f in task["sft"]["export_fracs"]]
-        return result.get("exports") == names and all(valid_export(models / name) for name in names)
-    return True
+        try:
+            return (result.get("exports") == names and all(valid_export(models / name) for name in names)
+                    and result.get("setting") == checkpoints.signature({**task["sft"], "name": task["name"]})
+                    and result.get("history") == checkpoints.file_id(folder / "steps.jsonl")
+                    and result.get("plan") == read_json(folder / "plan.json")
+                    and result["plan"]["total_steps"] == read_json(folder / "DONE.json")["steps"])
+        except (KeyError, TypeError, OSError):
+            return False
+    if task["kind"] == "init_ce":
+        try:
+            return result.get("file") == checkpoints.file_id(models.parent / "data/omi/train_init_ce.npy")
+        except OSError:
+            return False
+    return read_json(models.parent / "data/DONE.json") == result
 
 
 def blocked(runs, task, by_id):
@@ -72,6 +87,7 @@ def _progress(folder):
     prog["done"] = len(unique(read_lines(folder / "results.jsonl")))
     prog["updated"] = time.time()
     write_json(folder / "progress.json", prog)
+    operations.observe(prog)
 
 
 def _step_sleep():
@@ -130,11 +146,15 @@ def run_example(runs, task, code):
     write_json(folder / "COMPLETE.json", {"rows": len(final), "code": code, "at": time.time()})
 
 
-def _set_progress(folder, **kw):
+def _set_progress(folder, *, saved=True, stage=None, **kw):
     lease.check()
+    if stage and stage.startswith("grade/"):
+        operations.observe(kw, saved=saved, stage=stage)
+        return
     prog = read_json(folder / "progress.json", {}) or {}
     prog.update(kw, updated=time.time())
     write_json(folder / "progress.json", prog)
+    operations.observe(prog, saved=saved, stage=stage)
 
 
 def _start_real(folder, task, code):
@@ -177,7 +197,7 @@ def _init_ce(work, runs, task, progress):
         gpus = children.gpu_ids()
         if not gpus:
             raise RuntimeError("no GPU visible")
-        count = lambda: sum(len(read_lines(f)) for f in folder.glob("shard-*.jsonl"))
+        count = lambda: len({r["i"] for f in folder.glob("shard-*.jsonl") for r in read_lines(f)})
         progress(total=n, done=count())
         jobs = [(f"initce-{i}", [sys.executable, "-m", "tailsft_rebuttal.initce", "--data", d, "--model", model, "--folder", folder,
                                  "--shard", i, "--of", len(gpus)], dict(os.environ, CUDA_VISIBLE_DEVICES=g)) for i, g in enumerate(gpus)]
@@ -192,7 +212,10 @@ def _init_ce(work, runs, task, progress):
         os.replace(tmp, out)
         progress(total=n, done=n)
     ce = np.load(out)
-    return {"rows": int(len(ce)), "mean": float(ce.mean()), "p10": float(np.percentile(ce, 10)), "p90": float(np.percentile(ce, 90))}
+    if ce.shape != (len(Examples(d)),) or not np.isfinite(ce).all():
+        raise RuntimeError("incomplete or non-finite initial CE")
+    return {"rows": int(len(ce)), "mean": float(ce.mean()), "p10": float(np.percentile(ce, 10)),
+            "p90": float(np.percentile(ce, 90)), "file": checkpoints.file_id(out)}
 
 
 def run_torchrun(folder, argv, *, grace=1800, poll=30, on_poll=None):
@@ -238,12 +261,11 @@ def _sft_finished(folder, spec):
         from .export import valid_weights
         if not valid_weights(out):
             raise RuntimeError(f"incomplete SFT export {out.name}")
+    try:
+        checkpoints.history_digest(folder / "steps.jsonl", total)
+    except ValueError as error:
+        raise RuntimeError("incomplete SFT update log") from error
     if not marker.exists():
-        # Validate the whole journal before reconstructing the final marker, not just the last line.
-        with open(folder / "steps.jsonl", "rb") as log:
-            for i, line in enumerate(log):
-                if json.loads(line)["step"] != i:
-                    raise RuntimeError("incomplete SFT update log")
         lease.check()
         write_json(marker, {"steps": total, "at": time.time(), "recovered": True})
     return True
@@ -267,15 +289,21 @@ def _sft(work, runs, task, progress):
             raise RuntimeError("no GPU visible")
         argv = [sys.executable, "-m", "torch.distributed.run", "--standalone", f"--nproc_per_node={len(gpus)}",
                 "-m", "tailsft_rebuttal.sft", "--spec", folder / "spec.json"]
+        def poll():
+            latest = read_json(folder / "ckpt/latest.json", {})
+            progress(total=total(), done=latest.get("step", 0), saved=bool(latest.get("files")))
+            operations.observe({"done": _last_step(folder / "steps.jsonl"), "total": total()}, saved=False)
+
         with children.StopOnSignal(folder):
-            run_torchrun(folder, argv, on_poll=lambda: progress(total=total(), done=_last_step(folder / "steps.jsonl")))
+            run_torchrun(folder, argv, on_poll=poll)
         if not _sft_finished(folder, spec):
             raise RuntimeError("SFT ended without a complete final export")
     names = [f"sft-{task['name']}-" + ("final" if f == 1.0 else f"f{f}") for f in spec["export_fracs"]]
     lease.check()
     shutil.rmtree(folder / "ckpt", ignore_errors=True)
     progress(total=total(), done=total())
-    return {"exports": names, "plan": read_json(folder / "plan.json")}
+    return {"exports": names, "plan": read_json(folder / "plan.json"), "setting": checkpoints.signature(spec),
+            "history": checkpoints.file_id(folder / "steps.jsonl")}
 
 
 def run(runs, task, code):
