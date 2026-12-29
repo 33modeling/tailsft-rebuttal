@@ -1,14 +1,18 @@
 """python -m tailsft_rebuttal --work <WORK> worker [--wait] | status [--full] | report --out <file> | restart-failed (run.sh calls it)
-node-worker (used by run.sh): prints "<pid> <log file>" of the worker running on this node, exit 1 when there is none."""
+node-worker (used by run.sh): prints "<pid> <log file>" of the worker running on this node, exit 1 when there is none.
+end-orphans (used by run.sh before the GPU check): ends GPU processes that a killed worker left on this node."""
 from __future__ import annotations
 
 import argparse
 import os
+import signal
 import sys
+import threading
 import time
 import traceback
 from pathlib import Path
 
+from . import children, gpu_check
 from . import lease as L
 from . import node_lock
 from . import operations
@@ -35,6 +39,7 @@ def main(argv=None):
     r = sub.add_parser("report"); r.add_argument("--out", required=True)
     sub.add_parser("restart-failed")
     sub.add_parser("node-worker")
+    sub.add_parser("end-orphans")
     a = ap.parse_args(argv)
     if a.cmd == "node-worker":
         found = node_lock.holder()
@@ -42,6 +47,10 @@ def main(argv=None):
             print(found["pid"], found["log"])
         return 0 if found else 1
     runs = Path(a.work) / "runs"
+    if a.cmd == "end-orphans":
+        if node_lock.take():     # held: a live worker owns them
+            children.end_orphans(runs / ".leases")
+        return 0
     cfg = T.load_config(a.config)
     if (runs / "SMOKE.json").exists():
         sys.exit(f"{runs} holds smoke output (SMOKE.json); smoke runs go to runs-smoke/ and are never results")
@@ -88,6 +97,8 @@ def main(argv=None):
         if not node_lock.take():     # 이 노드의 GPU 는 이미 다른 worker 가 쓴다: 겹쳐 돌면 서로 메모리 부족으로 죽는다
             print(f"a worker already runs on this node: {node_lock.holder()}", flush=True)
             return node_lock.BUSY
+        if not os.environ.get(children.NODE_GPUS):   # run.sh gives the list it tested
+            os.environ[children.NODE_GPUS] = ",".join(children.gpu_ids())
         return worker(runs, cfg, leases, a.wait)
     return 0
 
@@ -102,6 +113,40 @@ def completion_status(runs, cfg):
               "See status above and runs/.failures/.", file=sys.stderr)
         return INCOMPLETE
     return 0
+
+
+class Stopped(BaseException):
+    """A stop signal during the GPU check; not an Exception, which gpu_check.node_fault takes for a failed check."""
+
+
+def node_fault(error):
+    """Why the failure of a task (its processes have ended) is the fault of this node, else None. All GPUs are tested,
+    alone, under load and together (idle: this process keeps no model on them). A stop during the test ends the test
+    processes too (Interrupted)."""
+    old = {}
+
+    def stop(signum, frame):
+        for s in old:
+            signal.signal(s, signal.SIG_IGN)
+        raise Stopped(signal.Signals(signum).name)
+    if threading.current_thread() is threading.main_thread():
+        for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGUSR1):
+            old[s] = signal.getsignal(s)
+        for s in old:
+            signal.signal(s, stop)
+    try:
+        left = children.stuck()
+        if left:
+            return f"processes {left} of the task did not end after SIGKILL and may hold the GPUs"
+        return gpu_check.node_fault(error, children.gpu_ids(), group=True, idle=True)
+    except Stopped as e:
+        raise Interrupted(str(e)) from None
+    except Exception as e:     # the test itself failed: only the error of the task can still name a GPU
+        print(f"the GPU check itself failed: {type(e).__name__}: {e}", flush=True)
+        return gpu_check.hardware_error(error)
+    finally:
+        for s, h in old.items():
+            signal.signal(s, h)
 
 
 def worker(runs, cfg, leases, wait):
@@ -154,8 +199,19 @@ def _worker(runs, cfg, leases, wait):
                 if lease.lost():              # 빼앗긴 뒤의 오류는 이 작업의 실패가 아니다
                     print(f"lost {t['id']}; stopped here", flush=True)
                     continue
-                leases.record_failure(t["id"], traceback.format_exc())
+                error = traceback.format_exc()
                 traceback.print_exc()
+                try:
+                    broken = node_fault(error)   # the task's fault, or this node's?
+                except Interrupted as e:
+                    print(f"interrupted {t['id']} ({e}) after a failure; released", flush=True)
+                    return 130
+                if not lease.lost():
+                    leases.record_failure(t["id"], error, node_fault=broken)
+                if broken:
+                    print(f"NODE STOPPED {leases.worker}: {broken}. Not counted against {t['id']}; it goes on from its "
+                          "last save on another node", flush=True)
+                    return gpu_check.NODE_FAULT_EXIT
                 row[t["id"]] = t["kind"]
             finally:
                 L.set_current(None)

@@ -446,7 +446,11 @@ def run(work, runs, task, code, progress):
             try:
                 children.run([("verl", argv, env)], folder, grace=1800, poll=60, on_poll=poll)
             finally:
-                subprocess.run([sys.executable, "-m", "ray.scripts.scripts", "stop", "--force"], capture_output=True, env=env)
+                try:
+                    subprocess.run([sys.executable, "-m", "ray.scripts.scripts", "stop", "--force"], capture_output=True, env=env,
+                                   timeout=300)
+                except (OSError, subprocess.SubprocessError) as e:   # must not hide the error of the training
+                    print(f"ray stop: {e}", flush=True)
     total = planned_steps(folder, task)
     latest = latest_step(ckpt)
     if latest != total:

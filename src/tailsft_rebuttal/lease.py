@@ -20,6 +20,7 @@ import time
 import uuid
 from pathlib import Path
 
+from .gpu_check import counted
 from .resume import Interrupted, read_json, write_json
 
 LEASE_ENV = "TAILSFT_REBUTTAL_LEASE"   # 자식 프로세스용: "<lease 폴더>|<token>"
@@ -140,7 +141,7 @@ class Leases:
 
     def failure_count(self, task_id):
         rec = read_json(self._fail_path(task_id), {}) or {}
-        return sum(1 for f in rec.get("failures", []) if f.get("code") == self.code and not f.get("reopened"))
+        return len(counted(f for f in rec.get("failures", []) if f.get("code") == self.code and not f.get("reopened")))
 
     # ---------- 고장 난 노드 ----------
     def beat_worker(self):
@@ -201,10 +202,12 @@ class Leases:
         reason = next((f.get("error") for f in reversed(live) if not f.get("node_fault")), "")
         return retry_limit(reason, self.max_failures)
 
-    def record_failure(self, task_id, error):
+    def record_failure(self, task_id, error, node_fault=None):
+        """node_fault: GPU 검사가 이 노드의 고장이라고 한 이유. 기록은 남기고 작업의 실패로 세지 않는다(gpu_check.counted)."""
         p = self._fail_path(task_id)
         rec = read_json(p, {"failures": []}) or {"failures": []}
-        rec["failures"].append({"code": self.code, "worker": self.worker, "at": time.time(), "error": str(error)[-2000:]})
+        rec["failures"].append({"code": self.code, "worker": self.worker, "at": time.time(), "error": str(error)[-2000:],
+                                **({"node_fault": node_fault} if node_fault else {})})
         write_json(p, rec)
 
     def restart_failed(self, max_restarts=2):
@@ -216,7 +219,7 @@ class Leases:
             rec = read_json(path, {}) or {}
             mine = [f for f in rec.get("failures", []) if f.get("code") == self.code]
             live = [f for f in mine if not f.get("reopened")]
-            if len(live) < self.retry_limit(live):
+            if len(counted(live)) < self.retry_limit(live):
                 continue
             used = rec.setdefault("restarts", {}).get(self.code, 0)
             if (used >= max_restarts or str(live[-1].get("error")).startswith("GateStop")

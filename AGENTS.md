@@ -45,7 +45,7 @@ User rule (2026-12-28): every push records the state of the experiments, so that
 | GRPO through verl, its reward, HF export | `src/tailsft_rebuttal/grpo.py`, `reward.py`, `export.py` |
 | Generation and scoring | `src/tailsft_rebuttal/evaluate.py`, `gen.py`, `grader.py`, `passk.py` |
 | Report and preregistered tests | `src/tailsft_rebuttal/analysis.py` |
-| Queue: worker loop, leases, failures | `src/tailsft_rebuttal/__main__.py`, `lease.py`, `node_lock.py`, `children.py`, `gate.py` |
+| Queue: worker loop, leases, failures | `src/tailsft_rebuttal/__main__.py`, `lease.py`, `node_lock.py`, `children.py`, `gpu_check.py`, `gate.py` |
 | Cluster paths, caches, node limits | `scripts/cluster_env.sh`; per machine only in `.cluster_env.local.sh` (not in git) |
 
 The task list is built from `study` at load time; do not write tasks into `configs/experiment.json` by hand. `tests/fixtures/template_experiment.json` is only for the template tests.
@@ -59,6 +59,7 @@ The task list is built from `study` at load time; do not write tasks into `confi
 - One grader for every arm, for reward and evaluation.
 - The pilot (`pilot/eval-format`) gates everything that needs model output. Do not bypass it or lower `pilot_min_boxed` to get past a failure.
 - A stop signal or a lost node is not a failure: save, release the lease, resume from the last save. Failures are counted per task and code version. Three different tasks failing in a row end the worker (`NODE STOPPED`), and a failed task goes to another live node first. Do not clear failure records at start: `run.sh` reopens STOPPED tasks through `Leases.restart_failed`, at most 2 times per code version (a gate stop only under new code). The only command to give the user is `bash scripts/run.sh` on a new node.
+- Every task gets all GPUs that `run.sh` tested (`children.gpu_ids`, fixed at start); a node with a broken GPU or link is refused, never run on fewer. After a failure `__main__.node_fault` tests the GPUs: a node fault is recorded with `node_fault`, not counted (`gpu_check.counted`), and ends the worker. `gpu_check.py` is the same file in every cluster project: fix it in space-cloud-dev and copy it.
 - GPU children that print and save nothing for 2 hours are ended as a failure (`children.Stalled`, `STALL_SECONDS`). A new kind of child must print or save more often than that.
 - Task completion, interruption and GPU checks must work under `torchrun`, where a child's exit code is not the worker's own.
 - The cluster writes plain text, JSON and similar data, never `.tex`. `report` accepts only a `.txt` path.

@@ -62,7 +62,8 @@ def render(runs, cfg, leases, full=False):
         for t in cfg["tasks"]:
             rec = read_json(leases._fail_path(t["id"]), {}) or {}
             for f in rec.get("failures", [])[-3:]:
-                lines.append(f"  failure {t['id']} code {f.get('code')} {f.get('worker')}: {str(f.get('error'))[:200]}")
+                lines.append(f"  failure {t['id']} code {f.get('code')} {f.get('worker')}: "
+                             + (f"NODE FAULT, not the task's: {str(f['node_fault'])[:200]}" if f.get("node_fault") else str(f.get("error"))[:200]))
     count = lambda s: sum(r["state"] == s for r in rs)
     left = sum(r["state"] != "DONE" for r in rs)
     saved = sum(r["done"] for r in rs)

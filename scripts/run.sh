@@ -5,6 +5,7 @@
 #                                        or a restart resumes them from their last save. When this node already has a
 #                                        worker (after an SSH drop), nothing new is started: the screen follows that one.
 #                                        A start also tries STOPPED tasks again (at most 2 times per code version).
+#                                        Every GPU is tested first; a node with a broken GPU takes no task (exit code 5).
 #   bash scripts/run.sh status [--full]  needs attention, tasks with moving numbers and starts, summary box last (KST)
 #   bash scripts/run.sh report           one text file; prints its path
 # No CPU tests and no model downloads in this script: tests run on the PC before push (python -m unittest).
@@ -48,9 +49,37 @@ setup() {
   setup_cleanup
 }
 
-gpus() {
-  command -v nvidia-smi >/dev/null || { echo "no nvidia-smi on $HOST: run this on a GPU node" >&2; exit 2; }
-  nvidia-smi --query-gpu=index --format=csv,noheader | tr '\n' ' '
+GPU_BROKEN=5   # exit code when this node takes no task because of its GPUs; the same number when a worker ends for that reason
+gpus() {   # ids of all GPUs of the node, also of one that nvidia-smi no longer lists; a hanging nvidia-smi gets 60 s
+  local ids f n=0
+  if [ -n "${CUDA_VISIBLE_DEVICES+set}" ]; then
+    ids=${CUDA_VISIBLE_DEVICES//,/ }
+  else
+    ids=$(/usr/bin/env python3 "$REPO/src/tailsft_rebuttal/gpu_check.py" --list) || true
+    # A GPU that fell off the bus keeps its device file. Files this container may not open (test -r/-w) are other people's.
+    for f in "$GPU_DEV"/nvidia[0-9]*; do if [ -r "$f" ] && [ -w "$f" ]; then n=$((n + 1)); fi; done
+    set -- $ids
+    if [ "$n" -lt $# ]; then n=$#; fi
+    ids=$(seq -s ' ' 0 $((n - 1)))
+  fi
+  if [ -z "${ids// /}" ] || [ "$ids" = -1 ]; then echo "no GPU found on $HOST: run this on a GPU node" >&2; exit 2; fi
+  echo "$ids"
+}
+node_ok() {   # <ids>: every GPU computes and is free, and all of them work together (NCCL). Every task uses all of them, so
+  local out='' rc=0 pid fd   # one broken GPU or link rules out the node
+  exec {fd}< <(exec "$PY" -m tailsft_rebuttal.gpu_check --idle --group --ids "$*"); pid=$!
+  # In the background, so that a signal for run.sh alone also ends the check now (its test processes end with it).
+  trap 'trap "" INT TERM HUP; kill -TERM "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; exit 130' INT TERM HUP
+  wait "$pid" || rc=$?
+  trap - INT TERM HUP
+  read -r out <&"$fd" || true
+  exec {fd}<&-
+  case "$rc:$out" in
+    0:?*) ;;
+    3:?*|4:) return 1 ;;
+    130:*) exit 130 ;;
+    *) log "the GPU check itself failed (exit $rc); it says nothing about the GPUs, going on" ;;
+  esac
 }
 
 # Worker output goes only to its log file; the screen follows it (tail --pid), so an SSH drop does not kill a worker.
@@ -78,13 +107,12 @@ follow_worker() {   # pid, log: a worker started by an earlier run.sh (its SSH s
 }
 run_workers() {   # one worker per node: every task uses all GPUs of the node (torchrun, one vLLM per GPU, verl)
   local logf start rc=0 other
-  gpus >/dev/null
   logf=$WORK/logs/queue-$HOST.log; start=$(stat -c %s "$logf" 2>/dev/null || echo 0)
   trap stop_workers INT TERM
-  ( export TAILSFT_REBUTTAL_WORKER_LOG=$logf; exec setsid nice -n 5 "$PY" -m tailsft_rebuttal --work "$WORK" worker --wait ) >>"$logf" 2>&1 &
+  ( export TAILSFT_REBUTTAL_WORKER_LOG=$logf TAILSFT_REBUTTAL_GPUS="${GPUS// /,}"; exec setsid nice -n 5 "$PY" -m tailsft_rebuttal --work "$WORK" worker --wait ) >>"$logf" 2>&1 &
   PIDS+=($!)
   ( trap '' INT; exec tail -c +$((start + 1)) -F --pid="$!" "$logf" 2>/dev/null ) & TAIL=$!
-  log "worker started (all GPUs: $(gpus)); log: $logf; task logs: $WORK/runs/<task>/logs/"
+  log "worker started (all GPUs: $GPUS); log: $logf; task logs: $WORK/runs/<task>/logs/"
   for pid in "${PIDS[@]}"; do wait "$pid" || rc=$?; done
   end_tail; trap - INT TERM
   if [ "$rc" = 3 ] && other=$(node_worker); then follow_worker $other; rc=0; fi   # two run.sh started at the same moment
@@ -98,21 +126,32 @@ case "$ACTION" in
   report) need_setup; report ;;
   all)
     [ $# -le 1 ] || { echo "usage: bash scripts/run.sh [status [--full] | report]" >&2; exit 2; }
-    gpus >/dev/null
+    GPUS=$(gpus)
     worker_rc=0 status_rc=0 report_rc=0
     if running=$(node_worker); then   # before setup: pip must not change the venv under a running worker
       follow_worker $running
     else
       setup
-      "$PY" -m tailsft_rebuttal.node_check   # tools, driver vs torch CUDA, socket path length, thread limits, heavy imports
-      py restart-failed
-      run_workers || worker_rc=$?
+      timeout -s KILL 120 "$PY" -m tailsft_rebuttal --work "$WORK" end-orphans || true
+      log "checking GPU $GPUS"
+      if node_ok $GPUS; then
+        "$PY" -m tailsft_rebuttal.node_check   # tools, driver vs torch CUDA, socket path length, thread limits, heavy imports
+        py restart-failed
+        run_workers || worker_rc=$?
+      elif running=$(node_worker); then   # another run.sh started one meanwhile: its task is what holds the GPUs
+        follow_worker $running
+      else
+        worker_rc=$GPU_BROKEN
+      fi
     fi
     # A followed worker is not our child. Check the shared queue in both paths.
     py status --require-complete || status_rc=$?
     if out=$(report); then log "report: $out"; else report_rc=$?; log "report failed (exit $report_rc)"; fi
+    if [ "$worker_rc" = "$GPU_BROKEN" ]; then
+      log "NODE BROKEN: $HOST has a GPU problem (see above). Every task needs all its GPUs ($GPUS), so this node takes no task. Use another node: bash scripts/run.sh"
+    fi
     if [ "$worker_rc" -ne 0 ]; then log "worker exited $worker_rc"; exit "$worker_rc"; fi
     if [ "$status_rc" -ne 0 ]; then exit "$status_rc"; fi
     exit "$report_rc" ;;
-  *) sed -n '2,9p' "$0"; exit 2 ;;
+  *) sed -n '2,10p' "$0"; exit 2 ;;
 esac

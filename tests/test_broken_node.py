@@ -34,6 +34,7 @@ class BrokenNode(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, \
                 mock.patch.object(M.T, "run", run), mock.patch.object(M.T, "is_done", lambda runs, t: t["id"] in done), \
                 mock.patch.object(M.T, "blocked", lambda runs, t, by_id: False), \
+                mock.patch.object(M, "node_fault", lambda error: None), \
                 mock.patch.dict(os.environ, {f"{M.PREFIX}_WAIT_SECONDS": "0.05"}):
             def work(name):
                 me.name = name

@@ -64,6 +64,11 @@ Done and left experiments at the last push: [PROGRESS.md](PROGRESS.md). On the c
 - A task that failed twice is STOPPED. The next `run.sh` start tries it again: always after a code change, at most 2 times
   under the same code. A task stopped by a gate waits for new code.
 - A GPU task that prints and saves nothing for 2 hours is ended and counted as failed; another live node takes it next.
+- `run.sh` tests every GPU (calculation, memory, all GPUs together over NCCL) before it takes a task. Every task needs all
+  GPUs of the node, so a node with a broken GPU or link takes none and `run.sh` ends with `NODE BROKEN` and exit code 5.
+- After a failed or hung task the worker tests the GPUs again. When the node is at fault, the failure is kept in
+  `runs/.failures/` as `node_fault` but not counted against the task (until three different nodes report one), and the
+  worker ends; another node resumes the task from its last save.
 - Stop with Ctrl-C: the running task saves (SFT checkpoint, generated rows, verl checkpoint) and any node resumes it.
 
 ## Tests (this PC, CPU, no model download)

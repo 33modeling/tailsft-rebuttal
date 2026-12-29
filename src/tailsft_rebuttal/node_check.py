@@ -15,6 +15,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from . import gpu_check
+
 PREFIX = "TAILSFT_REBUTTAL"
 TOOLS = {"unzip": "python zipfile", "rsync": "shutil.copytree / tar", "ss": "/proc/net/tcp", "curl": "urllib.request",
          "nvcc": "(빌드가 필요 없으면 무시)", "git-lfs": "huggingface_hub 로 받기", "gh": "(클러스터에서 쓰지 않음)"}
@@ -51,6 +53,21 @@ def check_threads(env):
     return [f"{k} not set (64~256-core nodes oversubscribe)" for k in ("OMP_NUM_THREADS", "MKL_NUM_THREADS") if not env.get(k)]
 
 
+def smi_text(seconds=30):
+    """nvidia-smi 의 화면. 고장 난 GPU 때문에 끝나지 않는 nvidia-smi 는 죽여도 남을 수 있어 정한 시간만 기다린다."""
+    try:
+        p = subprocess.Popen(["nvidia-smi"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+                             text=True, start_new_session=True)
+    except OSError:
+        return ""
+    try:
+        return p.communicate(timeout=seconds)[0]
+    except subprocess.TimeoutExpired:
+        gpu_check._kill(p)
+        p.stdout.close()
+        return ""
+
+
 def run(config=None, env=None, smi=None):
     env = dict(os.environ if env is None else env)
     problems, notes = [], []
@@ -58,10 +75,7 @@ def run(config=None, env=None, smi=None):
         if not shutil.which(tool):
             notes.append(f"no {tool} on this node → use {alt}")
     if smi is None:
-        try:
-            smi = subprocess.run(["nvidia-smi"], capture_output=True, text=True, timeout=30).stdout
-        except (OSError, subprocess.SubprocessError):
-            smi = ""
+        smi = smi_text()
     driver = driver_cuda(smi)
     builds, torch_cuda = {}, None
     for mod in ("torch", "torchvision", "torchaudio"):

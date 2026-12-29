@@ -16,6 +16,7 @@ WORK=$GV/$PROJ_USER/tailsft-rebuttal
 PY=$WORK/.venv/bin/python          # venv 의 bin/python 을 그대로 부른다(readlink -f·realpath 로 풀지 않는다)
 ALLOW_ANY_WORK=0
 NODE_LOCK=/tmp/sp-$(id -u)-worker.lock   # 노드에 worker 하나(node_lock.py). 노드 로컬: hostname 이 겹치거나 바뀌어도 맞다
+GPU_DEV=/dev                       # 드라이버의 nvidia<N> 장치 파일이 있는 폴더(시험에서만 바꾼다)
 CODE=$(git -c safe.directory='*' -C "$REPO" rev-parse --short HEAD 2>/dev/null || echo unknown)
 if [ -f "$REPO/.cluster_env.local.sh" ]; then . "$REPO/.cluster_env.local.sh"; fi
 case "$WORK" in

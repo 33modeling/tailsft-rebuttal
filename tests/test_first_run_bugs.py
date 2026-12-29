@@ -128,13 +128,15 @@ class OneWorkerPerNodeTest(Tmp):
         self.repo, self.work = self.tmp / "repo", self.tmp / "gv/work"
         shutil.copytree(ROOT, self.repo, ignore=shutil.ignore_patterns("runs", "__pycache__", ".git"))
         (self.repo / "configs/experiment.json").write_text(json.dumps({**CONFIG, "heavy_imports": []}))
+        shutil.copytree(ROOT / "tests/fake_gpu/torch", self.repo / "src/torch")   # the GPU check must not use a real GPU here
         self.lock = self.tmp / "node.lock"
-        values = dict(GV=self.tmp / "gv", WORK=self.work, PY=sys.executable, CODE="test", NODE_LOCK=self.lock)
+        values = dict(GV=self.tmp / "gv", WORK=self.work, PY=sys.executable, CODE="test", NODE_LOCK=self.lock, GPU_DEV=self.tmp / "dev")
         (self.repo / ".cluster_env.local.sh").write_text("".join(f"{k}={v}\n" for k, v in values.items()))
         (self.work / "logs").mkdir(parents=True)
         (self.work / ".setup.done").write_text("now test host\n")
         smi = self.tmp / "bin/nvidia-smi"; smi.parent.mkdir()
         smi.write_text("#!/bin/sh\necho 0\n"); smi.chmod(0o755)
+        (self.tmp / "dev").mkdir()
         self.env = dict(os.environ, PATH=f"{smi.parent}:{os.environ['PATH']}", TAILSFT_REBUTTAL_WAIT_SECONDS="0.2")
 
     def first_worker(self, seconds):

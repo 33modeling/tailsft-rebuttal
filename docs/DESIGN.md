@@ -87,7 +87,8 @@ largest uncertainty (rollouts of up to 4096 tokens).
 
 ## Run
 Every node: `bash scripts/run.sh`; `bash scripts/run.sh status`; `bash scripts/run.sh report` (one .txt). One worker
-per node; each task uses all GPUs of the node. Nodes whose driver CUDA is below 12.8 stop at the node check
+per node; each task uses all GPUs of the node. The number of GPUs sets the microbatch of SFT and the data split of
+GRPO, so a node with a broken GPU is refused instead of running on the others. Nodes whose driver CUDA is below 12.8 stop at the node check
 (vLLM 0.11.0 needs torch 2.8.0 cu128).
 
 ## Not verified on this PC
