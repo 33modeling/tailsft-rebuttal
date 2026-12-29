@@ -1,5 +1,6 @@
 """A torch without a GPU for the tests of gpu_check: FAKE_GPU="0:ok,1:hang,2:ecc" says how each GPU id behaves.
-nocopy: copies between this GPU and others are wrong. FAKE_GPU_COPY=wrong|hang|oom: the same for all GPUs. once-*: the fault shows only the first time (FAKE_GPU_DIR holds the marks)."""
+nocopy: copies between this GPU and others are wrong. FAKE_GPU_COPY=wrong|hang|oom: the same for all GPUs. once-*: the fault shows only the first time (FAKE_GPU_DIR holds the marks). later-*: the
+GPU is good until the file FAKE_GPU_DIR/broken-<id> exists."""
 import os
 import time
 from pathlib import Path
@@ -10,6 +11,8 @@ if KIND.startswith("once-"):
     mark = Path(os.environ["FAKE_GPU_DIR"]) / f"seen-{GPU}"
     KIND = "ok" if mark.exists() else KIND[5:]
     mark.touch()
+if KIND.startswith("later-"):
+    KIND = KIND[6:] if (Path(os.environ["FAKE_GPU_DIR"]) / f"broken-{GPU}").exists() else "ok"
 if KIND == "noimport":
     raise ImportError("libtorch_cuda.so: cannot open shared object file")
 if KIND == "slowimport":

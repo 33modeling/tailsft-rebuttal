@@ -239,11 +239,11 @@ def report(work, runs, cfg, status_text):
                      if isinstance(plan, dict) and {"inputs", "rows"} <= plan.keys() else {})
             sel = done["result"]["selected_step"] if is_done(runs, t) else None
             lines.append(f"{t['id']}: selected {sel} " + " ".join(f"{k}:{v:.3f}" for k, v in sorted(means.items())))
-            train = done["result"]["train_reward"] if sel is not None else {}
+            train = done["result"].get("train_reward", {}) if sel is not None else {}
             series = " ".join(f"{k}:{train[k]}" for k in sorted(train, key=int))
             lines.append(f"{t['id']}: training-batch mean reward " + (series or "not verified"))
             if sel is not None:
-                heldout = done["result"]["heldout_reward"]
+                heldout = done["result"].get("heldout_reward") or done["result"].get("val_mean", {})
                 lines.append(f"{t['id']}: fixed held-out mean reward " +
                              " ".join(f"{k}:{heldout[k]}" for k in sorted(heldout, key=int)))
     lines += ["", "== preregistered tests (configs/prereg.json; difference = first arm minus second, percentage points)"]

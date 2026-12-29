@@ -20,9 +20,9 @@ from pathlib import Path
 
 import numpy as np
 
-from . import prompts
+from . import prompts, storage
 from .grader import parse_answer
-from .resume import read_json, write_json
+from .resume import Interrupted, read_json, write_json
 
 BASE_MODEL = ("allenai/Olmo-3-1025-7B", "a81bae42db3975be1671e27b9c9a56da1a9f980f")
 PILOT_MODEL = ("allenai/Olmo-3-7B-Instruct-SFT", "e1452fc572d51966ff4aaeb25118b891eb93e549")
@@ -47,16 +47,19 @@ def data_dir(work):
 
 def download(key, endpoints=None):
     """Local paths of the pinned files of SOURCES[key], mirror first."""
-    from huggingface_hub import hf_hub_download
+    from .models import fetch
     repo, rev, files = SOURCES[key]
     endpoints = endpoints or os.environ.get("TAILSFT_REBUTTAL_HF_ENDPOINTS", "https://hf-mirror.com https://huggingface.co").split()
     out, errors = [], []
     for f in files:
         for ep in endpoints:
             try:
-                out.append(Path(hf_hub_download(repo, f, repo_type="dataset", revision=rev, endpoint=ep)))
+                out.append(Path(fetch("hf_hub_download", repo, filename=f, repo_type="dataset", revision=rev, endpoint=ep)))
                 break
+            except Interrupted:
+                raise
             except Exception as e:  # next mirror
+                storage.reraise(e)
                 errors.append(f"{ep} {f}: {e}")
         else:
             raise RuntimeError(f"cannot get {repo}: " + "; ".join(errors[-2:]))

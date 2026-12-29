@@ -9,11 +9,12 @@
 #   bash scripts/run.sh status [--full]  needs attention, tasks with moving numbers and starts, summary box last (KST)
 #   bash scripts/run.sh report           one text file; prints its path
 # No CPU tests and no model downloads in this script: tests run on the PC before push (python -m unittest).
+[ -n "${BASH_VERSION:-}" ] || exec bash "$0" "$@"   # "sh scripts/run.sh" works too
 set -euo pipefail
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 cd "$REPO"
-. "$REPO/scripts/cluster_env.sh"
 ACTION=${1:-all}
+. "$REPO/scripts/cluster_env.sh"
 log() { echo "$(date +%H:%M:%S) [$HOST] $*"; }
 py() { "$PY" -m tailsft_rebuttal --work "$WORK" "$@"; }
 need_setup() { [ -x "$PY" ] || { echo "setup has not run yet (no $PY): bash scripts/run.sh" >&2; exit 1; }; }
@@ -37,9 +38,9 @@ setup() {
   trap setup_cleanup EXIT
   "${SETUP_LOCK[@]}" beat "$SETUP_TOKEN" & SETUP_BEAT=$!
   if ! setup_current; then
-    if [ ! -x "$PY" ]; then /usr/bin/env python3 -m venv "$WORK/.venv"; fi
+    if [ ! -x "$PY" ]; then TMPDIR=$RT/tmp /usr/bin/env python3 -m venv "$WORK/.venv"; fi
     "${SETUP_LOCK[@]}" check "$SETUP_TOKEN"
-    "$PY" -m pip install -q --timeout 60 --retries 5 -r requirements-h100.txt
+    TMPDIR=$RT/tmp "$PY" -m pip install -q --timeout 60 --retries 5 -r requirements-h100.txt
     "${SETUP_LOCK[@]}" check "$SETUP_TOKEN"
     "$PY" -c "import tailsft_rebuttal" || { echo "setup: cannot import tailsft_rebuttal with $PY" >&2; exit 2; }
     "$PY" -m pip freeze > "$WORK/logs/pip-freeze-$CODE.txt"
@@ -82,6 +83,20 @@ node_ok() {   # <ids>: every GPU computes and is free, and all of them work toge
   esac
 }
 
+# The worker and every child it starts later run a copy of the code of this start: a git pull in the shared checkout must not
+# give an old worker new files, nor label a result of new code with the old commit.
+RUN_CODE=$REPO
+pin_code() {
+  local id new=$WORK/code/.new-$HOST-$$-$RANDOM
+  if mkdir -p "$new" && cp -R src configs scripts "$new/" && find "$new" -name __pycache__ -type d -prune -exec rm -rf {} + &&
+     id=$(cd "$new" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 cksum | cksum | cut -d' ' -f1); then
+    RUN_CODE=$WORK/code/$CODE-$id
+    [ -d "$RUN_CODE" ] || mv -T "$new" "$RUN_CODE" 2>/dev/null || true   # or another node made the same copy just now
+  fi
+  rm -rf "$new"
+  if [ ! -d "$RUN_CODE/src" ]; then log "cannot copy the code to $WORK/code; running from the checkout: do not update it while a worker runs"; RUN_CODE=$REPO; fi
+}
+
 # Worker output goes only to its log file; the screen follows it (tail --pid), so an SSH drop does not kill a worker.
 # A worker takes a task lease before it touches its GPU; no GPU keep-alive jobs next to training.
 PIDS=()
@@ -109,7 +124,7 @@ run_workers() {   # one worker per node: every task uses all GPUs of the node (t
   local logf start rc=0 other
   logf=$WORK/logs/queue-$HOST.log; start=$(stat -c %s "$logf" 2>/dev/null || echo 0)
   trap stop_workers INT TERM
-  ( export TAILSFT_REBUTTAL_WORKER_LOG=$logf TAILSFT_REBUTTAL_GPUS="${GPUS// /,}"; exec setsid nice -n 5 "$PY" -m tailsft_rebuttal --work "$WORK" worker --wait ) >>"$logf" 2>&1 &
+  ( export TAILSFT_REBUTTAL_WORKER_LOG=$logf TAILSFT_REBUTTAL_GPUS="${GPUS// /,}" PYTHONPATH=$RUN_CODE/src; exec setsid nice -n 5 "$PY" -m tailsft_rebuttal --work "$WORK" worker --wait ) >>"$logf" 2>&1 &
   PIDS+=($!)
   ( trap '' INT; exec tail -c +$((start + 1)) -F --pid="$!" "$logf" 2>/dev/null ) & TAIL=$!
   log "worker started (all GPUs: $GPUS); log: $logf; task logs: $WORK/runs/<task>/logs/"
@@ -131,6 +146,7 @@ case "$ACTION" in
     if running=$(node_worker); then   # before setup: pip must not change the venv under a running worker
       follow_worker $running
     else
+      pin_code
       setup
       timeout -s KILL 120 "$PY" -m tailsft_rebuttal --work "$WORK" end-orphans || true
       log "checking GPU $GPUS"

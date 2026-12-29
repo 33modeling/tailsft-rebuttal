@@ -19,10 +19,36 @@ def alive(pid):
         return True
 
 
+def node_id():
+    """This container: boot id and pid namespace. A pid says something only where this is the same (as lease.node_id)."""
+    try:
+        return Path("/proc/sys/kernel/random/boot_id").read_text().strip() + "/" + os.readlink("/proc/self/ns/pid")
+    except OSError:
+        return "-"
+
+
+def started(pid):
+    """Start time of a process; "-" when it is gone."""
+    try:
+        return Path(f"/proc/{int(pid)}/stat").read_text(errors="replace").rsplit(")", 1)[1].split()[19]
+    except (OSError, ValueError, IndexError):
+        return "-"
+
+
+def server_now(work):
+    """The clock of the file server (mtime of a file just written there), which also stamped the lock; not this node's."""
+    probe = work / f".setup.clock-{uuid.uuid4().hex}"
+    probe.touch()
+    try:
+        return probe.stat().st_mtime
+    finally:
+        probe.unlink(missing_ok=True)
+
+
 def change(work, host, pid, action, token, code=None):
     lock = work / ".setup.lock"
     owner = lock / "owner"
-    identity = f"{host} {token} {pid}"
+    identity = f"{host} {token} {node_id()} {started(pid)} {pid}"
     # Never remove this guard file. It protects the compare-and-update only,
     # and the kernel releases its lock when the process dies.
     with (work / ".setup.guard").open("a") as guard:
@@ -36,11 +62,11 @@ def change(work, host, pid, action, token, code=None):
             modified = lock.stat().st_mtime if lock.exists() else None
         if action == "take":
             if modified is not None:
-                # Older launchers wrote "host pid". An empty directory has its own clock.
+                # Another container can have the same host name. Older launchers wrote "host pid" or "host token pid": only
+                # their age decides. An empty directory has its own clock.
                 parts = (current or "").split()
-                dead = (len(parts) in (2, 3) and parts[0] == host and parts[-1].isdecimal()
-                        and 1 < int(parts[-1]) <= 2**31 - 1 and not alive(int(parts[-1])))
-                if not dead and time.time() - modified < STALE:
+                dead = (len(parts) == 5 and parts[2] == node_id() != "-" and started(parts[4]) != parts[3])
+                if not dead and server_now(work) - modified < STALE:
                     return False
                 if current is not None:
                     owner.unlink()

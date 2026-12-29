@@ -15,7 +15,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import checkpoints, children, gate, grader, lease, passk, prompts, study
+from . import checkpoints, children, gate, grader, lease, passk, prompts, storage, study
 from .grader import grade_many, parse_answer
 from .resume import EmergencyStop, Interrupted, append, read_json, read_lines, save_seconds, write_json
 from .gen import complete_row
@@ -168,6 +168,9 @@ def score_rows(folder, key, gens, gold, n, progress):
         if read_lines(temp) != ordered:
             raise RuntimeError("scored rows changed during publication")
         lease.check()
+        made = {(r.get("setting"), version) for r in gens}
+        if any(not isinstance(r, dict) or (r.get("setting"), r.get("grader")) not in made for r in existing):
+            os.replace(target, target.with_name(f"{key}-{checkpoints.file_id(target)[:12]}.jsonl"))   # of other settings: kept
         os.replace(temp, target)
         journal.unlink(missing_ok=True)
     return ordered
@@ -239,25 +242,43 @@ def run(work, runs, task, code, progress):
             if stop or results[key]["boxed_rate"] < task["gate"]["min_ok"]:
                 raise gate.GateStop(stop or f"boxed answer in {results[key]['boxed_rate']:.1%} of pilot samples < {task['gate']['min_ok']:.0%}")
     lease.check()
+    old = read_json(folder / "summary.json")
+    if isinstance(old, dict) and changed(old, task):      # finished under other settings before: kept beside the new one
+        write_json(folder / f"summary-{checkpoints.fingerprint(old)[:12]}.json", old)
     files = {k: checkpoints.file_id(folder / "scored" / f"{k}.jsonl") for k in results}
     write_json(folder / "summary.json", {"task": task, "sampling": b, "models": results, "code": code,
                                         "rows_per_model": len(rows), "grader": grader.version(), "files": files})
     return results
 
 
+def changed(summary, task):
+    """What a finished evaluation was made with that differs from this code (task, sampling, grader), or an empty string. A
+    summary of older code that names no grader is not a different one."""
+    out = []
+    for name, old, new in (("task", summary.get("task"), task), ("sampling", summary.get("sampling"), sampling(task))):
+        old = old if isinstance(old, dict) else {}
+        out += [f"{name} {k}: {old.get(k)} -> {new.get(k)}" for k in sorted(old.keys() | new.keys()) if old.get(k) != new.get(k)]
+    if summary.get("grader", grader.version()) != grader.version():
+        out.append("grader version")
+    return "; ".join(out)
+
+
 def complete(folder, task, result):
     summary = read_json(folder / "summary.json")
-    if not isinstance(summary, dict) or summary.get("task") != task or summary.get("models") != result:
+    if not isinstance(summary, dict) or summary.get("models") != result or changed(summary, task):
         return False
     b = sampling(task)
+    if not {"grader", "rows_per_model", "files"} & summary.keys():     # written before scores had a digest: stays valid
+        return all((folder / "scored" / f"{k}.jsonl").is_file() for k in result)
     rows = summary.get("rows_per_model")
     files = summary.get("files")
-    if (summary.get("sampling") != b or summary.get("grader") != grader.version()
+    if (summary.get("grader") != grader.version()
             or type(rows) is not int or rows <= 0 or not isinstance(files, dict) or files.keys() != result.keys()):
         return False
     try:
         return all(isinstance(r, dict) and r.get("samples") == b["n"] * rows
                    and files[k] == checkpoints.file_id(folder / "scored" / f"{k}.jsonl")
                    for k, r in result.items())
-    except OSError:
+    except OSError as error:
+        storage.reraise(error)
         return False

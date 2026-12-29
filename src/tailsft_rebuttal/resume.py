@@ -25,6 +25,15 @@ def save_seconds(default=3600, cost=None):
     return 0 if requested <= 0 else min(requested, ops.interval(default=requested, save_seconds=cost))
 
 
+_asked = []   # stop signals that reached this process inside a task
+
+
+def stop_asked():
+    """The stop signal this process got inside a task, else None. What the task raises on its way out can hide it (a lost
+    lease, a storage error while saving or releasing), and the worker must still end instead of taking the next task."""
+    return _asked[-1] if _asked else None
+
+
 class EmergencyStop:
     """Direct signals to a rank or a grading process request a save at the next safe boundary."""
     def __init__(self):
@@ -38,6 +47,7 @@ class EmergencyStop:
 
     def _stop(self, signum, frame):
         self.signal = signal.Signals(signum).name
+        _asked.append(self.signal)
 
     def __exit__(self, *exc):
         for sig, handler in self._old.items():
@@ -138,6 +148,7 @@ class Saver:
 
     def _on_signal(self, signum, frame):
         self.signal = signal.Signals(signum).name
+        _asked.append(self.signal)
 
     def __enter__(self):
         for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGUSR1):

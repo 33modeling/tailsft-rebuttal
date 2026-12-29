@@ -26,10 +26,11 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
-from . import checkpoints, children, h100_ops as ops, lease, operations, prompts
+from . import checkpoints, children, h100_ops as ops, lease, operations, prompts, storage
 from .export import valid_export, valid_weights
 from .resume import read_json, read_lines, write_json
 
@@ -60,6 +61,9 @@ def overrides(task, model, data_dir, run_dir, gpus):
         f"data.train_batch_size={g['batch']}", f"data.max_prompt_length={g['prompt_len']}",
         f"data.max_response_length={g['response_len']}", "data.filter_overlong_prompts=True", "data.truncation=error",
         "data.shuffle=True", f"data.seed={task['seed']}",
+        # Ranks wait for each other after saves on the shared volume and rollouts of uneven length. verl aborts them after
+        # 600 s by default; same limit as SFT (sft.COLLECTIVE_TIMEOUT). Key read in verl 0.6.1 config/ppo_trainer.yaml.
+        "actor_rollout_ref.nccl_timeout=21600",
         f"actor_rollout_ref.model.path={model}", "actor_rollout_ref.model.enable_gradient_checkpointing=True",
         "actor_rollout_ref.model.use_remove_padding=False",
         "+actor_rollout_ref.model.override_config.attn_implementation=sdpa",
@@ -190,11 +194,15 @@ def trained(folder, task):
     return latest is not None and latest == planned_steps(folder, task)
 
 
+def setting(task):
+    return {k: task[k] for k in ("id", "init", "seed", "grpo")}
+
+
 def resume_step(ckpt, task, *, remember=False):
     """Check published generations, never infer a committed update from a directory name."""
     pointer = ckpt / "latest_checkpointed_iteration.txt"
     backup = ckpt / "published.json"
-    setting = {k: task[k] for k in ("id", "init", "seed", "grpo")}
+    now = setting(task)
     current = latest_step(ckpt)
     previous = ckpt / "previous.json"
     records = {}
@@ -202,13 +210,13 @@ def resume_step(ckpt, task, *, remember=False):
     for path in (backup, previous):
         rec = read_json(path)
         if isinstance(rec, dict) and type(rec.get("step")) is int and rec["step"] > 0:
-            if rec.get("setting") != setting:
+            if rec.get("setting") != now:
                 raise RuntimeError("GRPO settings have changed since the saved checkpoint")
             records.setdefault(rec["step"], rec)
             if path == backup:
                 valid_backup = True
     if valid_backup and current is not None and current > 0:
-        records.setdefault(current, {"step": current, "setting": setting})
+        records.setdefault(current, {"step": current, "setting": now})
     if not records:
         if not remember and (backup.exists() or previous.exists()):
             raise RuntimeError("GRPO checkpoint pointer and backups unreadable")
@@ -288,14 +296,34 @@ def rewards(folder, means, total):
             "heldout_reward": {str(k): means[k] for k in sorted(means)}}
 
 
+MERGE_SECONDS = 3600.0   # a merge takes minutes; one that hangs on the shared volume holds the worker, and with it all GPUs
+
+
+def run_merger(argv):
+    """(exit code, end of the output). The merger and everything it started end when the time is over."""
+    with tempfile.TemporaryFile() as out:
+        p = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, start_new_session=True,
+                             env={**os.environ, **lease.handle()})
+        try:
+            code = p.wait(timeout=MERGE_SECONDS)
+        except subprocess.TimeoutExpired:
+            raise children.Stalled(f"model merger not finished after {MERGE_SECONDS:.0f} s; the checkpoint is kept and "
+                                   "merged again at the next try") from None
+        finally:
+            if p.poll() is None:
+                children.kill_tree(p)
+        out.seek(0)
+        return code, out.read()[-3000:].decode(errors="replace")
+
+
 def merge(step_dir, out, py=sys.executable):
     """verl FSDP shards -> Hugging Face folder (bf16), then EXPORT.json; returns True when done."""
     tmp = Path(str(out) + ".partial")
     shutil.rmtree(tmp, ignore_errors=True)
-    r = subprocess.run([py, "-m", "verl.model_merger", "merge", "--backend", "fsdp", "--local_dir", str(Path(step_dir) / "actor"),
-                        "--target_dir", str(tmp)], capture_output=True, text=True)
-    if r.returncode != 0 or not valid_weights(tmp):
-        raise RuntimeError(f"model merger failed for {step_dir}: {r.stdout[-1500:]} {r.stderr[-1500:]}")
+    code, said = run_merger([py, "-m", "verl.model_merger", "merge", "--backend", "fsdp", "--local_dir",
+                             str(Path(step_dir) / "actor"), "--target_dir", str(tmp)])
+    if code != 0 or not valid_weights(tmp):
+        raise RuntimeError(f"model merger failed for {step_dir}: {said}")
     (tmp / "chat_template.jinja").write_text(prompts.chat_template())
     lease.check()                    # a merge takes minutes
     shutil.rmtree(out, ignore_errors=True)
@@ -357,6 +385,10 @@ def complete_result(folder, task, models, result):
     name = task["id"].split("/", 1)[1]
     total = result.get("last_step")
     steps = result.get("exported_steps")
+    if "setting" not in result:      # written before results named their settings: stays valid while its exports are there
+        return (isinstance(steps, list) and bool(steps) and total == planned_steps(folder, task) and total in steps
+                and result.get("selected_step") in steps
+                and all(type(s) is int and valid_export(models / f"grpo-{name}-u{s}", step=s) for s in steps))
     if (not isinstance(total, int) or total <= 0 or total != planned_steps(folder, task)
             or result.get("setting") != checkpoints.fingerprint(task)
             or not isinstance(steps, list) or not steps or any(type(s) is not int or s <= 0 for s in steps)
@@ -378,7 +410,8 @@ def complete_result(folder, task, models, result):
         return all((folder / "val" / f"{s}.jsonl").stat().st_size == sizes.get(str(s))
                    and checkpoints.file_id(folder / "val" / f"{s}.jsonl") == result["validation_hash"][str(s)]
                    and valid_export(models / f"grpo-{name}-u{s}", step=s) for s in steps)
-    except (OSError, KeyError, ValueError, TypeError):
+    except (OSError, KeyError, ValueError, TypeError) as error:
+        storage.reraise(error)
         return False
 
 
@@ -427,6 +460,8 @@ def run(work, runs, task, code, progress):
     if not (trained(folder, task) and latest in exported_steps(models_dir, name)
             and not (ckpt / f"global_step_{latest}").exists()):
         latest = resume_step(ckpt, task)
+    elif (read_json(ckpt / "published.json") or {}).get("setting", setting(task)) != setting(task):
+        raise RuntimeError("incompatible checkpoint: GRPO settings have changed since this run was trained")
     if latest is None and (marker.exists() or (folder / "COMPLETE.json").exists()
                            or (ckpt / "latest_checkpointed_iteration.txt").exists() or (ckpt / "published.json").exists()):
         raise RuntimeError("GRPO checkpoint pointer missing or unreadable, refusing to restart from zero")

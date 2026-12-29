@@ -16,6 +16,8 @@ from . import children, gpu_check
 from . import lease as L
 from . import node_lock
 from . import operations
+from . import resume
+from . import storage
 from . import status as S
 from . import tasks as T
 from .gate import GateStop
@@ -63,7 +65,7 @@ def main(argv=None):
             sys.exit(f"--limit is for the template example tasks only; this config has {real}")
         cfg = {**cfg, "tasks": [{**t, "rows": min(t["rows"], a.limit)} for t in cfg["tasks"]]}
     leases = Leases(runs, code=os.environ.get(f"{PREFIX}_CODE", "unknown"),
-                    stale=float(os.environ.get(f"{PREFIX}_STALE", "900")))
+                    stale=float(os.environ.get(f"{PREFIX}_STALE", "900")), read_only=a.cmd == "status")
     if a.cmd == "status":
         S.write_progress(runs, cfg, leases)
         print(operations.ops.summary(runs.parent))
@@ -91,7 +93,7 @@ def main(argv=None):
                        + "\n\n== progress\n" + S.progress_lines(runs))
         print(out)
     elif a.cmd == "restart-failed":
-        n = leases.restart_failed()
+        n = storage.patient(leases.restart_failed, "reopening STOPPED tasks")
         print(f"STOPPED tasks: {n['reopened']} tried again, {n['kept']} stay STOPPED until the code changes")
     else:
         if not node_lock.take():     # 이 노드의 GPU 는 이미 다른 worker 가 쓴다: 겹쳐 돌면 서로 메모리 부족으로 죽는다
@@ -150,6 +152,7 @@ def node_fault(error):
 
 
 def worker(runs, cfg, leases, wait):
+    resume._asked.clear()
     leases.beat_worker()
     try:
         return _worker(runs, cfg, leases, wait)
@@ -159,78 +162,115 @@ def worker(runs, cfg, leases, wait):
 
 def _worker(runs, cfg, leases, wait):
     row = {}       # 마지막으로 끝낸 작업 뒤에 연달아 실패한 작업 id -> 종류
-    by_id = {t["id"]: t for t in cfg["tasks"]}
-    pause = float(os.environ.get(f"{PREFIX}_WAIT_SECONDS", "30"))
+    tried = set()  # 이 worker 가 시작한 작업(--wait 없이는 한 번씩만)
+    tries = 0      # 저장소 오류로 연달아 기다린 횟수
     while True:
-        ran = False
-        # 방금 실패한 종류는 뒤로: 한 종류의 코드 오류 때문에 멀쩡한 노드가 멈추지 않게 다른 종류를 먼저 한다
-        budget = operations.ops.remaining_seconds()
-        for t in operations.ordered(runs, cfg["tasks"], row, leases, budget):
-            if T.is_done(runs, t) or leases.stopped(t["id"]) or T.blocked(runs, t, by_id):
-                continue
-            if leases.left_to_others(t["id"]):
-                continue
-            if operations.ops.remaining_seconds() == 0:
-                print("deadline exceeded, leaving pending work to the next worker", flush=True)
+        try:
+            code = _round(runs, cfg, leases, wait, row, tried)
+        except OSError as error:       # 가득 찼거나 끊긴 저장소: 작업의 실패도 worker 의 끝도 아니다
+            if not storage.fault(error):
+                raise
+            if resume.stop_asked():
                 return 130
-            lease = leases.acquire(t["id"])
-            if lease is None:
-                continue
-            ran = True
-            L.set_current(lease)
-            print(f"{time.strftime('%H:%M:%S')} {leases.worker} start {t['id']}", flush=True)
-            try:
-                with operations.track(runs, t, leases.code):
-                    T.run(runs, t, leases.code)
-                print(f"{time.strftime('%H:%M:%S')} done {t['id']}", flush=True)
-                row.clear()
-            except LeaseLost as e:            # 새 주인이 이어서 한다: 실패도 완료도 적지 않는다
-                print(f"lost {t['id']} ({e}); stopped here without saving", flush=True)
-            except Interrupted as e:          # 멈춤: 실패로 세지 않고 lease 만 놓는다
-                print(f"interrupted {t['id']} ({e}); saved, released", flush=True)
-                lease.release()
-                return 130
-            except GateStop as e:
-                if lease.lost():
-                    continue
-                leases.record_failure(t["id"], f"GateStop: {e}")
-                print(f"STOP {t['id']}: {e}", flush=True)
-            except Exception:
-                if lease.lost():              # 빼앗긴 뒤의 오류는 이 작업의 실패가 아니다
-                    print(f"lost {t['id']}; stopped here", flush=True)
-                    continue
-                error = traceback.format_exc()
-                traceback.print_exc()
-                try:
-                    broken = node_fault(error)   # the task's fault, or this node's?
-                except Interrupted as e:
-                    print(f"interrupted {t['id']} ({e}) after a failure; released", flush=True)
-                    return 130
-                if not lease.lost():
-                    leases.record_failure(t["id"], error, node_fault=broken)
-                if broken:
-                    print(f"NODE STOPPED {leases.worker}: {broken}. Not counted against {t['id']}; it goes on from its "
-                          "last save on another node", flush=True)
-                    return gpu_check.NODE_FAULT_EXIT
-                row[t["id"]] = t["kind"]
-            finally:
-                L.set_current(None)
-                lease.release()
-            if len(row) >= BROKEN_AFTER:
-                print(f"NODE STOPPED {leases.worker}: {len(row)} different tasks failed in a row and none finished in "
-                      f"between ({', '.join(row)}); see runs/.failures/", flush=True)
-                return 1
-            if t["id"] in row or (wait and budget is not None):
-                break              # 순서를 다시 정한다
-        def dead(t):  # 끝날 수 없는 작업: 멈췄거나, 기다리는 작업이 멈춤
-            return leases.stopped(t["id"]) or any(dead(by_id[x]) for x in t.get("after", []))
-        left = [t for t in cfg["tasks"] if not T.is_done(runs, t) and not dead(t)]
-        if not wait:
-            return 0
-        if not left:
-            return completion_status(runs, cfg)
-        if not ran:
-            time.sleep(pause)
+            tries += 1
+            storage.waiting(error, "the queue")
+            time.sleep(storage.pause_seconds(tries))
+            continue
+        storage.ok()
+        tries = 0
+        if code in (AGAIN, IDLE) and resume.stop_asked():
+            print(f"stopped ({resume.stop_asked()})", flush=True)
+            return 130
+        if code == IDLE:
+            time.sleep(storage.pause_seconds())
+        elif code != AGAIN:
+            return code
+
+
+AGAIN, IDLE = "again", "idle"
+
+
+def _record(leases, t, error, node_fault=None):
+    storage.patient(lambda: leases.record_failure(t["id"], error, node_fault=node_fault), "recording a failure")
+
+
+def _round(runs, cfg, leases, wait, row, tried):
+    """작업 하나를 잡아 끝까지 돈다. AGAIN(목록을 처음부터 다시 본다: 그 사이 풀린 앞 작업이 먼저다), IDLE(지금 할 것이 없음)
+    또는 worker 의 종료 코드."""
+    by_id = {t["id"]: t for t in cfg["tasks"]}
+    # 방금 실패한 종류는 뒤로: 한 종류의 코드 오류 때문에 멀쩡한 노드가 멈추지 않게 다른 종류를 먼저 한다
+    budget = operations.ops.remaining_seconds()
+    for t in operations.ordered(runs, cfg["tasks"], row, leases, budget):
+        if T.is_done(runs, t) or leases.stopped(t["id"]) or T.blocked(runs, t, by_id):
+            continue
+        if leases.left_to_others(t["id"]) or (not wait and t["id"] in tried):
+            continue
+        if operations.ops.remaining_seconds() == 0:
+            print("deadline exceeded, leaving pending work to the next worker", flush=True)
+            return 130
+        lease = leases.acquire(t["id"])
+        if lease is None:
+            continue
+        tried.add(t["id"])
+        return _run(runs, t, leases, lease, row)
+
+    def dead(t):  # 끝날 수 없는 작업: 멈췄거나, 기다리는 작업이 멈춤
+        return leases.stopped(t["id"]) or any(dead(by_id[x]) for x in t.get("after", []))
+    if not wait:
+        return 0
+    if all(T.is_done(runs, t) or dead(t) for t in cfg["tasks"]):
+        return completion_status(runs, cfg)
+    return IDLE
+
+
+def _run(runs, t, leases, lease, row):
+    L.set_current(lease)
+    try:
+        print(f"{time.strftime('%H:%M:%S')} {leases.worker} start {t['id']}", flush=True)
+        with operations.track(runs, t, leases.code):
+            T.run(runs, t, leases.code)
+        print(f"{time.strftime('%H:%M:%S')} done {t['id']}", flush=True)
+        row.clear()
+    except LeaseLost as e:            # 새 주인이 이어서 한다: 실패도 완료도 적지 않는다
+        print(f"lost {t['id']} ({e}); stopped here without saving", flush=True)
+    except Interrupted as e:          # 멈춤: 실패로 세지 않고 lease 만 놓는다
+        print(f"interrupted {t['id']} ({e}); saved, released", flush=True)
+        return 130
+    except GateStop as e:
+        if lease.lost():
+            return AGAIN
+        _record(leases, t, f"GateStop: {e}")
+        print(f"STOP {t['id']}: {e}", flush=True)
+    except Exception as e:
+        fault = storage.fault(e)
+        if fault:                     # 작업의 잘못이 아니다: lease 를 놓고 기다렸다가 마지막 저장에서 다시
+            print(f"storage error during {t['id']}; released, not counted: {str(e)[-1000:]}", flush=True)
+            raise fault
+        if lease.lost():              # 빼앗긴 뒤의 오류는 이 작업의 실패가 아니다
+            print(f"lost {t['id']}; stopped here", flush=True)
+            return AGAIN
+        error = traceback.format_exc()
+        traceback.print_exc()
+        try:
+            broken = node_fault(error)   # the task's fault, or this node's?
+        except Interrupted as e:
+            print(f"interrupted {t['id']} ({e}) after a failure; released", flush=True)
+            return 130
+        if not lease.lost():
+            _record(leases, t, error, broken)
+        if broken:
+            print(f"NODE STOPPED {leases.worker}: {broken}. Not counted against {t['id']}; it goes on from its "
+                  "last save on another node", flush=True)
+            return gpu_check.NODE_FAULT_EXIT
+        row[t["id"]] = t["kind"]
+    finally:
+        L.set_current(None)
+        lease.release()
+    if len(row) >= BROKEN_AFTER:
+        print(f"NODE STOPPED {leases.worker}: {len(row)} different tasks failed in a row and none finished in "
+              f"between ({', '.join(row)}); see runs/.failures/", flush=True)
+        return 1
+    return AGAIN
 
 
 if __name__ == "__main__":

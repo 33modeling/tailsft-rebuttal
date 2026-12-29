@@ -28,17 +28,21 @@ class SetupLock(unittest.TestCase):
     def test_empty_lock_has_five_minute_expiry(self):
         self.folder.mkdir()
         mtime = self.folder.stat().st_mtime
-        with mock.patch.object(lock.time, "time", return_value=mtime + 299):
+        with mock.patch.object(lock, "server_now", return_value=mtime + 299):
             self.assertFalse(self.action("take"))
-        with mock.patch.object(lock.time, "time", return_value=mtime + 300):
+        with mock.patch.object(lock, "server_now", return_value=mtime + 300):
             self.assertTrue(self.action("take"))
         self.assertTrue(self.action("release"))
 
-    def test_live_legacy_owner_and_dead_local_owner(self):
+    def test_only_a_dead_owner_of_this_container_is_replaced_at_once(self):
+        """Another container can have the same host name: its pid is not in this /proc, and it is alive."""
         self.folder.mkdir()
-        self.owner.write_text(f"node {self.pid}\n")
-        self.assertFalse(self.action("take"))
-        self.owner.write_text("node 2147483647\n")
+        for owner in (f"node {self.pid}", "node 2147483647", "node token 2147483647",      # older launchers
+                      f"node token {lock.node_id()[:-1]}0] 5 2147483647",                 # another container
+                      f"node token {lock.node_id()} {lock.started(self.pid)} {self.pid}"):   # alive here
+            self.owner.write_text(owner + "\n")
+            self.assertFalse(self.action("take"), owner)
+        self.owner.write_text(f"node token {lock.node_id()} 5 {self.pid}\n")     # the pid now belongs to a younger process
         self.assertTrue(self.action("take"))
         self.assertTrue(self.action("publish", "mine", "rev"))
         self.assertIn(" rev ", (self.work / ".setup.done").read_text())

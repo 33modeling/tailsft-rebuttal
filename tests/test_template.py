@@ -139,7 +139,7 @@ class CliTest(Base):
         r = self.run_sh("status")
         sock = re.search(r"SOCK=(\S+)", r.stderr).group(1)
         self.assertLess(len(sock) + 48, 108)
-        self.assertIn("TMPDIR=" + str(self.work), r.stderr)
+        self.assertIn(f"TMPDIR={sock}", r.stderr)     # a DataLoader worker opens a socket below TMPDIR
 
     def test_real_runs_directory_is_refused(self):
         (self.repo / "runs").mkdir()
@@ -197,6 +197,7 @@ class SmokeAndModelsTest(Base):
         from tailsft_rebuttal import models
         root = self.tmp / "models"; (root / "Qwen2.5-7B-Instruct").mkdir(parents=True)
         (root / "Qwen2.5-7B-Instruct/config.json").write_text("{}")
+        (root / "Qwen2.5-7B-Instruct/model.safetensors").write_text("x")
         os.environ["TAILSFT_REBUTTAL_LOCAL_MODELS"] = str(root)
         try:
             def no_download(*a):

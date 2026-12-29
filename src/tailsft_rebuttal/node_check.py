@@ -2,7 +2,7 @@
 
 막는 사고(supplement): 노드 이미지에 unzip·rsync·ss·curl·nvcc·git-lfs·gh 가 없음 → 파이썬 대체 경로를 알림;
 노드마다 드라이버 CUDA 가 다름(12.2 대 13) → torch CUDA 가 드라이버보다 높으면 멈춤; torch·torchvision·torchaudio CUDA 빌드가 섞임 → 멈춤;
-vLLM AF_UNIX 소켓 경로 108바이트 초과 → 소켓 폴더 길이 확인; 64~256코어 노드 스레드 폭주 → 스레드 상한 확인·적용;
+vLLM·DataLoader AF_UNIX 소켓 경로 108바이트 초과 → 소켓 폴더와 TMPDIR 길이 확인; 64~256코어 노드 스레드 폭주 → 스레드 상한 확인·적용;
 bitsandbytes 등 늦게 불리는 라이브러리가 첫 optimizer step 에서 죽음 → configs/experiment.json "heavy_imports" 를 지금 import."""
 from __future__ import annotations
 
@@ -22,6 +22,7 @@ TOOLS = {"unzip": "python zipfile", "rsync": "shutil.copytree / tar", "ss": "/pr
          "nvcc": "(빌드가 필요 없으면 무시)", "git-lfs": "huggingface_hub 로 받기", "gh": "(클러스터에서 쓰지 않음)"}
 SOCKET_MAX = 107          # AF_UNIX sun_path 108바이트 - NUL
 SOCKET_NAME_ROOM = 48     # vLLM·ZMQ 가 폴더 뒤에 붙이는 이름 길이 여유
+TMPDIR_NAME_ROOM = 32     # python multiprocessing 이 TMPDIR 뒤에 붙이는 "/pymp-xxxxxxxx/listener-xxxxxxxx"
 
 
 def driver_cuda(smi_text):
@@ -45,8 +46,9 @@ def check_cuda(driver, torch_cuda, builds):
     return problems
 
 
-def check_socket_dir(path):
-    return [] if len(str(path)) + SOCKET_NAME_ROOM <= SOCKET_MAX else [f"socket dir {path} is {len(str(path))} bytes; AF_UNIX paths must stay under 108 bytes"]
+def check_socket_dir(path, room=SOCKET_NAME_ROOM, name="socket dir"):
+    size = len(os.fsencode(str(path)))
+    return [] if size + room <= SOCKET_MAX else [f"{name} {path} is {size} bytes; AF_UNIX paths must stay under 108 bytes"]
 
 
 def check_threads(env):
@@ -90,6 +92,7 @@ def run(config=None, env=None, smi=None):
             pass
     problems += check_cuda(driver, torch_cuda, builds)
     problems += check_socket_dir(env.get(f"{PREFIX}_SOCK_DIR", "/tmp"))
+    problems += check_socket_dir(env.get("TMPDIR") or "/tmp", TMPDIR_NAME_ROOM, "TMPDIR")   # DataLoader worker 가 여기에 소켓을 연다
     problems += check_threads(env)
     cfg = json.loads(Path(config).read_text()) if config and Path(config).is_file() else {}
     for mod in cfg.get("heavy_imports", []):

@@ -7,12 +7,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import re
 import time
 from pathlib import Path
 
-from . import checkpoints, gate, lease, operations
+from . import checkpoints, gate, lease, operations, storage
 from .resume import Interrupted, Saver, read_json, read_lines, unique, write_json
 
 PREFIX = "TAILSFT_REBUTTAL"
@@ -31,6 +32,44 @@ def load_config(path):
 
 def task_dir(runs, task):
     return Path(runs) / task["id"]
+
+
+SFT_ELSEWHERE = ("model", "data", "export_dir", "ckpt_minutes")    # where and how it ran, not what was trained
+
+
+def _sft_names(task):
+    return [f"sft-{task['name']}-" + ("final" if f == 1.0 else f"f{f}") for f in task["sft"]["export_fracs"]]
+
+
+def _sft_changed(task, models, result):
+    spec, out = {**task["sft"], "name": task["name"]}, []
+    for name in _sft_names(task):          # the settings an export was trained with; exports of every version have them
+        info = read_json(models / name / "EXPORT.json")
+        saved = info.get("spec") if isinstance(info, dict) else None
+        if isinstance(saved, dict):
+            out += [f"{k}: {saved[k]} -> {spec[k]}" for k in sorted(saved.keys() & spec.keys() - set(SFT_ELSEWHERE)) if saved[k] != spec[k]]
+    if not out and result.get("setting", checkpoints.signature(spec)) != checkpoints.signature(spec):
+        out.append("SFT settings")
+    return "; ".join(dict.fromkeys(out))
+
+
+def changed(runs, task):
+    """What a finished result was made with that differs from this code, or an empty string. Such a result is kept and not
+    counted. A record of older code that does not name its settings is not a different one."""
+    folder = task_dir(runs, task)
+    done = read_json(folder / "COMPLETE.json")
+    result = done.get("result") if isinstance(done, dict) and done.get("at") else None
+    if not isinstance(result, dict) or not result:
+        return ""
+    if task["kind"] == "sft":
+        return _sft_changed(task, Path(runs).parent / "models", result)
+    if task["kind"] == "grpo":
+        return "GRPO settings" if result.get("setting", checkpoints.fingerprint(task)) != checkpoints.fingerprint(task) else ""
+    if task["kind"] == "eval":
+        from . import evaluate
+        summary = read_json(folder / "summary.json")
+        return evaluate.changed(summary, task) if isinstance(summary, dict) else ""
+    return ""
 
 
 def is_done(runs, task):
@@ -52,19 +91,25 @@ def is_done(runs, task):
         return complete(folder, task, result)
     if task["kind"] == "sft":
         from .export import valid_export
-        names = [f"sft-{task['name']}-" + ("final" if f == 1.0 else f"f{f}") for f in task["sft"]["export_fracs"]]
+        names = _sft_names(task)
         try:
-            return (result.get("exports") == names and all(valid_export(models / name) for name in names)
-                    and result.get("setting") == checkpoints.signature({**task["sft"], "name": task["name"]})
-                    and result.get("history") == checkpoints.file_id(folder / "steps.jsonl")
+            if (result.get("exports") != names or not all(valid_export(models / name) for name in names)
+                    or _sft_changed(task, models, result)):
+                return False
+            if "setting" not in result:      # written before results named their settings: stays valid
+                return True
+            return (result.get("history") == checkpoints.file_id(folder / "steps.jsonl")
                     and result.get("plan") == read_json(folder / "plan.json")
                     and result["plan"]["total_steps"] == read_json(folder / "DONE.json")["steps"])
-        except (KeyError, TypeError, OSError):
+        except (KeyError, TypeError, OSError) as error:
+            storage.reraise(error)
             return False
     if task["kind"] == "init_ce":
+        out = models.parent / "data/omi/train_init_ce.npy"
         try:
-            return result.get("file") == checkpoints.file_id(models.parent / "data/omi/train_init_ce.npy")
-        except OSError:
+            return out.is_file() if "file" not in result else result["file"] == checkpoints.file_id(out)
+        except OSError as error:
+            storage.reraise(error)
             return False
     return read_json(models.parent / "data/DONE.json") == result
 
@@ -73,8 +118,20 @@ def blocked(runs, task, by_id):
     return any(not is_done(runs, by_id[a]) for a in task.get("after", []))
 
 
+def _record(folder):
+    """progress.json without fields of a wrong type: a damaged record must not fail the task."""
+    prog = read_json(folder / "progress.json")
+    prog = dict(prog) if isinstance(prog, dict) else {}
+    for key in ("done", "total", "starts"):
+        if key in prog and (type(prog[key]) not in (int, float) or not math.isfinite(prog[key])):
+            del prog[key]
+    if not isinstance(prog.get("done_at_starts", []), list):
+        del prog["done_at_starts"]
+    return prog
+
+
 def _start(folder, task, code):
-    prog = read_json(folder / "progress.json", {}) or {}
+    prog = _record(folder)
     done = len(unique(read_lines(folder / "results.jsonl")))
     prog.update(total=task["rows"], done=done, code=code, starts=prog.get("starts", 0) + 1,
                 done_at_starts=(prog.get("done_at_starts", []) + [done])[-10:], last_start=time.time())
@@ -83,7 +140,7 @@ def _start(folder, task, code):
 
 
 def _progress(folder):
-    prog = read_json(folder / "progress.json", {}) or {}
+    prog = _record(folder)
     prog["done"] = len(unique(read_lines(folder / "results.jsonl")))
     prog["updated"] = time.time()
     write_json(folder / "progress.json", prog)
@@ -151,14 +208,14 @@ def _set_progress(folder, *, saved=True, stage=None, **kw):
     if stage and stage.startswith("grade/"):
         operations.observe(kw, saved=saved, stage=stage)
         return
-    prog = read_json(folder / "progress.json", {}) or {}
+    prog = _record(folder)
     prog.update(kw, updated=time.time())
     write_json(folder / "progress.json", prog)
     operations.observe(prog, saved=saved, stage=stage)
 
 
 def _start_real(folder, task, code):
-    prog = read_json(folder / "progress.json", {}) or {}
+    prog = _record(folder)
     done = prog.get("done", 0)
     prog.update(total=prog.get("total", task.get("rows", 1)), done=done, code=code, starts=prog.get("starts", 0) + 1,
                 done_at_starts=(prog.get("done_at_starts", []) + [done])[-10:], last_start=time.time())
@@ -258,7 +315,7 @@ def _sft_finished(folder, spec):
         # The cluster may resolve the same pinned model to a different cache on a new node.
         if (info.get("run") != name or info.get("step") != round(fraction * total)
                 or info.get("fraction") != fraction or any(saved.get(k) != v for k, v in spec.items()
-                    if k not in ("model", "data", "export_dir", "ckpt_minutes"))):
+                    if k not in SFT_ELSEWHERE)):
             raise RuntimeError(f"missing or incompatible SFT export {out.name}")
         from .export import valid_weights
         if not valid_weights(out):
@@ -316,6 +373,10 @@ def run(runs, task, code):
     work = runs.parent
     folder = task_dir(runs, task)
     folder.mkdir(parents=True, exist_ok=True)
+    differs = changed(runs, task) if task["kind"] in ("sft", "grpo") else ""
+    if differs:      # the trained model stays what it is; an evaluation is made again beside its saved rows
+        raise RuntimeError(f"plan mismatch: this run finished under other settings ({differs}). Its result is kept; go back to "
+                           "those settings or use a new WORK")
     _start_real(folder, task, code)
     progress = lambda **kw: _set_progress(folder, **kw)
     kind = task["kind"]

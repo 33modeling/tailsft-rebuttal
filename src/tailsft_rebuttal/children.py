@@ -15,7 +15,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import gpu_check, lease
+from . import gpu_check, lease, resume, storage
 from .resume import Interrupted
 
 INTERRUPTED = 75
@@ -29,6 +29,7 @@ KILL_WAIT = 60.0   # seconds for a killed child to go away
 # Every GPU the node had when run.sh tested it, comma separated (set by run.sh, else by the worker at its start). Tasks
 # use this list and not a new count: a GPU that is lost later makes the task fail instead of running on fewer.
 NODE_GPUS = "TAILSFT_REBUTTAL_GPUS"
+_unwritten = {}    # {task folder: text} of STOP files that could not be written yet
 _stuck = {}        # {pid: start time} of children that did not end after SIGKILL
 OWN_FILES = {"progress.json", "STOP"}   # written by the worker itself, not a sign of life of the children
 
@@ -39,6 +40,18 @@ class Stalled(RuntimeError):
 
 def stop_file(folder):
     return Path(folder) / "STOP"
+
+
+def ask_stop(folder, text):
+    """Write the STOP file. When the storage is cut off, run() tries again at its next look."""
+    _unwritten.pop(str(folder), None)
+    try:
+        stop_file(folder).write_text(text)
+    except OSError as error:
+        if not storage.fault(error):
+            raise
+        _unwritten[str(folder)] = text
+        storage.waiting(error, "writing the STOP file")
 
 
 def should_stop(folder):
@@ -53,9 +66,11 @@ class StopOnSignal:
 
     def _on(self, signum, frame):
         self.signal = signal.Signals(signum).name
-        stop_file(self.folder).write_text(self.signal)
+        resume._asked.append(self.signal)
+        ask_stop(self.folder, self.signal)
 
     def __enter__(self):
+        _unwritten.pop(str(self.folder), None)
         stop_file(self.folder).unlink(missing_ok=True)
         for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGUSR1):
             self._old[s] = signal.signal(s, self._on)
@@ -83,6 +98,17 @@ def tail(path, n=3000, start=0):
     except OSError:
         return ""
     return data[-n:].decode(errors="replace")
+
+
+def first_error(path, start=0):
+    """The first real error line of a log after byte `start`: a summary of torchrun or ray, or the errors of the other ranks,
+    can push it out of the tail."""
+    try:
+        with open(path, "rb") as log:
+            log.seek(start)
+            return lease.first_error(line.decode(errors="replace") for line in log)
+    except OSError:
+        return ""
 
 
 def last_sign(folder):
@@ -232,11 +258,13 @@ def run(jobs, folder, *, grace=1200, poll=5.0, on_poll=None, stall=None):
                                                  start_new_session=True), log))
         while True:
             lease.check()            # before anything is written: the STOP file belongs to the task's owner
+            if str(folder) in _unwritten:
+                ask_stop(folder, _unwritten[str(folder)])
             look()
             alive = [p for _, p, _ in procs if p.poll() is None]
             failed = [(n, p.returncode) for n, p, _ in procs if p.poll() not in (None, 0, INTERRUPTED)]
             if failed and alive and stop_seen is None:
-                stop_file(folder).write_text("child failed")   # let the others save and leave
+                ask_stop(folder, "child failed")   # let the others save and leave
                 stop_seen = time.monotonic()
             if not alive:
                 break
@@ -247,13 +275,22 @@ def run(jobs, folder, *, grace=1200, poll=5.0, on_poll=None, stall=None):
                 if left:             # it would never leave this loop
                     why = stop_file(folder).read_text() if should_stop(folder) else "child failed"
                     raise Stalled(f"{', '.join(left)} did not end after SIGKILL") if why == "child failed" else Interrupted(why)
-            quiet = time.time() - max(began, last_sign(folder)) if stall > 0 and stop_seen is None else 0
+            if stall > 0 and stop_seen is None:   # kept: files that cannot be read for a moment are not hours of silence
+                began = max(began, last_sign(folder))
+            quiet = time.time() - began if stall > 0 and stop_seen is None else 0
             if quiet > max(stall, 0):
                 names = [n for n, p, _ in procs if p in alive]
                 raise Stalled(f"no output and nothing saved for {quiet / 60:.0f} min; ended {', '.join(names)}; log tail:\n"
                               f"{tail(folder / 'logs' / f'{names[0]}.log', start=starts[names[0]])}")
             if on_poll:
-                on_poll()
+                try:
+                    on_poll()
+                except OSError as error:   # the children go on; the next look tries again
+                    if not storage.fault(error):
+                        raise
+                    storage.waiting(error, "recording the progress")
+                else:
+                    storage.ok()
             until = time.monotonic() + poll
             while time.monotonic() < until:
                 time.sleep(min(LEASE_CHECK, max(0.0, until - time.monotonic())))
@@ -277,7 +314,12 @@ def run(jobs, folder, *, grace=1200, poll=5.0, on_poll=None, stall=None):
     if bad and not (should_stop(folder) and stop_file(folder).read_text() != "child failed"
                     and all(c < 0 for c in bad.values())):
         name = next(iter(bad))
-        raise RuntimeError(f"{name} exited {bad[name]}; log tail:\n{tail(folder / 'logs' / f'{name}.log', start=starts[name])}")
+        log = folder / "logs" / f"{name}.log"
+        cause = first_error(log, starts[name])
+        text = f"{name} exited {bad[name]}; log tail:\n{tail(log, start=starts[name])}" + (f"\n{lease.CAUSE}{cause}" if cause else "")
+        if storage.in_text(cause):   # not the task's fault: the worker waits and goes on from the last save
+            raise OSError(storage.in_text(cause), text)
+        raise RuntimeError(text)
     if any(c != 0 for c in codes.values()) or should_stop(folder):
         raise Interrupted(stop_file(folder).read_text() if should_stop(folder) else "child stopped")
     return codes

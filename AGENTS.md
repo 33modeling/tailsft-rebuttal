@@ -45,7 +45,7 @@ User rule (2026-12-28): every push records the state of the experiments, so that
 | GRPO through verl, its reward, HF export | `src/tailsft_rebuttal/grpo.py`, `reward.py`, `export.py` |
 | Generation and scoring | `src/tailsft_rebuttal/evaluate.py`, `gen.py`, `grader.py`, `passk.py` |
 | Report and preregistered tests | `src/tailsft_rebuttal/analysis.py` |
-| Queue: worker loop, leases, failures | `src/tailsft_rebuttal/__main__.py`, `lease.py`, `node_lock.py`, `children.py`, `gpu_check.py`, `gate.py` |
+| Queue: worker loop, leases, failures | `src/tailsft_rebuttal/__main__.py`, `lease.py`, `storage.py`, `node_lock.py`, `children.py`, `gpu_check.py`, `gate.py` |
 | Cluster paths, caches, node limits | `scripts/cluster_env.sh`; per machine only in `.cluster_env.local.sh` (not in git) |
 
 The task list is built from `study` at load time; do not write tasks into `configs/experiment.json` by hand. `tests/fixtures/template_experiment.json` is only for the template tests.
@@ -56,16 +56,19 @@ The task list is built from `study` at load time; do not write tasks into `confi
 - Before writing to the shared folder call `lease.check()`: a worker that stalled may have lost its task, and then it must stop without saving.
 - Saved answers are reused only under the same `evaluate.setting` (prompt format, sampling, model), saved scores only from the same `grader.version()`. The prompt format may change only until the pilot has passed.
 - `rand` and `cur` must leave out the same number of examples per selection batch as `tail`, and one training seed gives the same data order in every arm. Otherwise the arms cannot be compared seed by seed.
+- A finished result names the settings it was made with (`tasks.changed`). When they differ from this code, `status` and `report` name it and it is not counted: SFT and GRPO refuse to run (use a new WORK), an evaluation is made again. A result of older code without settings stays valid. Never delete results.
 - One grader for every arm, for reward and evaluation.
 - The pilot (`pilot/eval-format`) gates everything that needs model output. Do not bypass it or lower `pilot_min_boxed` to get past a failure.
 - A stop signal or a lost node is not a failure: save, release the lease, resume from the last save. Failures are counted per task and code version. Three different tasks failing in a row end the worker (`NODE STOPPED`), and a failed task goes to another live node first. Do not clear failure records at start: `run.sh` reopens STOPPED tasks through `Leases.restart_failed`, at most 2 times per code version (a gate stop only under new code). The only command to give the user is `bash scripts/run.sh` on a new node.
 - Every task gets all GPUs that `run.sh` tested (`children.gpu_ids`, fixed at start); a node with a broken GPU or link is refused, never run on fewer. After a failure `__main__.node_fault` tests the GPUs: a node fault is recorded with `node_fault`, not counted (`gpu_check.counted`), and ends the worker. `gpu_check.py` is the same file in every cluster project: fix it in space-cloud-dev and copy it.
+- An error of the shared storage (ENOSPC, EDQUOT, EIO, ESTALE) is waited out and never counted (`storage.py`). Code that catches `OSError` as "file missing" calls `storage.reraise` first.
+- A pid says something only on the node that wrote it (`lease.gone`: boot id, pid namespace, start time), never by host name. The age of a lease is measured with `Leases._now`, not `time.time()`.
 - GPU children that print and save nothing for 2 hours are ended as a failure (`children.Stalled`, `STALL_SECONDS`). A new kind of child must print or save more often than that.
 - Task completion, interruption and GPU checks must work under `torchrun`, where a child's exit code is not the worker's own.
 - The cluster writes plain text, JSON and similar data, never `.tex`. `report` accepts only a `.txt` path.
 - `--limit` is refused for this config: shortened runs are never results.
 - Package versions in `requirements-h100.txt` depend on each other (vLLM, torch CUDA build, verl, transformers). Do not raise one alone.
-- Outputs, caches and the venv live under the group volume; `runs` in the checkout is a link. Do not run `git pull` in a checkout with a live worker.
+- Outputs, caches and the venv live under the group volume; `runs` in the checkout is a link. A worker and its children run from a copy of the code of their start (`$WORK/code/<commit>-<checksum>`), so a `git pull` does not change them; a start with another commit installs into the venv that all nodes share, so do not change `requirements-h100.txt` while workers run.
 
 The queue, lease, resume and status code comes from the space-cloud-dev template. Check whether a fix there applies here, and the reverse.
 

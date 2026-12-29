@@ -82,8 +82,8 @@ def records(runs, cfg, rows):
             elif kind == "sft":
                 total = result.get("plan", {}).get("total_steps")
                 used = read_json(folder / "DONE.json", {}).get("steps")
-                outputs = {"history": result["history"]}
-                if result["plan"].get("inputs"):
+                outputs = {"history": result["history"]} if "history" in result else {}
+                if result.get("plan", {}).get("inputs"):
                     outputs["inputs"] = checkpoints.fingerprint(result["plan"]["inputs"])
                 record.update(budget=total, used=used, required=["steps"], metrics={"steps": used}, outputs=outputs)
             elif kind == "eval":
@@ -91,5 +91,5 @@ def records(runs, cfg, rows):
                 summary = read_json(folder / "summary.json", {})
                 record.update(required=required, metrics=metrics, outputs=summary.get("files"))
             elif kind == "init_ce":
-                record.update(outputs={"initial_ce": result["file"]}, required=["mean"], metrics={"mean": result.get("mean")})
+                record.update(outputs={"initial_ce": result["file"]} if "file" in result else None, required=["mean"], metrics={"mean": result.get("mean")})
         yield record

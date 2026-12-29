@@ -7,7 +7,7 @@ from functools import lru_cache
 import shutil
 from pathlib import Path
 
-from . import lease, prompts
+from . import lease, prompts, storage
 from .resume import read_json, write_json
 
 COPY = ("config.json", "generation_config.json", "tokenizer.json", "tokenizer_config.json", "special_tokens_map.json",
@@ -50,7 +50,8 @@ def valid_weights(path):
             if not part.is_file() or not st.st_size:
                 return False
             keys = _tensor_keys(part, (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns))
-        except (OSError, ValueError, SafetensorError):
+        except (OSError, ValueError, SafetensorError) as error:
+            storage.reraise(error)
             return False
         if not keys or (wanted is not None and keys != wanted):
             return False
