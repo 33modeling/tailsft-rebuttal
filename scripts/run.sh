@@ -4,9 +4,9 @@
 #                                        the queue is done, then the report. Ctrl-C releases this node's tasks; any node
 #                                        or a restart resumes them from their last save. When this node already has a
 #                                        worker (after an SSH drop), nothing new is started: the screen follows that one.
+#                                        A start also tries STOPPED tasks again (at most 2 times per code version).
 #   bash scripts/run.sh status [--full]  needs attention, tasks with moving numbers and starts, summary box last (KST)
 #   bash scripts/run.sh report           one text file; prints its path
-#   bash scripts/run.sh retry-failed     a person, after fixing the cause: clear every failure record
 # No CPU tests and no model downloads in this script: tests run on the PC before push (python -m unittest).
 set -euo pipefail
 REPO=$(cd "$(dirname "$0")/.." && pwd)
@@ -86,15 +86,15 @@ report() { local out; out=$WORK/logs/report-$HOST-$(date +%Y%m%d-%H%M%S).txt; py
 case "$ACTION" in
   status) need_setup; py status "${@:2}" ;;
   report) need_setup; report ;;
-  retry-failed) need_setup; py retry-failed ;;
   all)
-    [ $# -le 1 ] || { echo "usage: bash scripts/run.sh [status [--full] | report | retry-failed]" >&2; exit 2; }
+    [ $# -le 1 ] || { echo "usage: bash scripts/run.sh [status [--full] | report]" >&2; exit 2; }
     gpus >/dev/null
     if running=$(node_worker); then   # before setup: pip must not change the venv under a running worker
       follow_worker $running
     else
       setup
       "$PY" -m tailsft_rebuttal.node_check   # tools, driver vs torch CUDA, socket path length, thread limits, heavy imports
+      py restart-failed
       run_workers || true
     fi
     py status

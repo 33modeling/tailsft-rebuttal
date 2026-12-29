@@ -1,4 +1,4 @@
-"""python -m tailsft_rebuttal --work <WORK> worker [--wait] | status [--full] | report --out <file> | retry-failed
+"""python -m tailsft_rebuttal --work <WORK> worker [--wait] | status [--full] | report --out <file> | restart-failed (run.sh calls it)
 node-worker (used by run.sh): prints "<pid> <log file>" of the worker running on this node, exit 1 when there is none."""
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ def main(argv=None):
     w.add_argument("--limit", type=int, help="smoke run: N rows per task into runs-smoke/ (never counted as results)")
     s = sub.add_parser("status"); s.add_argument("--full", action="store_true")
     r = sub.add_parser("report"); r.add_argument("--out", required=True)
-    sub.add_parser("retry-failed")
+    sub.add_parser("restart-failed")
     sub.add_parser("node-worker")
     a = ap.parse_args(argv)
     if a.cmd == "node-worker":
@@ -74,8 +74,9 @@ def main(argv=None):
         S.write_progress(runs, cfg, leases)
         out.write_text(text.rstrip("\n") + "\n\n== progress\n" + S.progress_lines(runs))
         print(out)
-    elif a.cmd == "retry-failed":
-        print(f"cleared {leases.retry_failed()} failure records")
+    elif a.cmd == "restart-failed":
+        n = leases.restart_failed()
+        print(f"STOPPED tasks: {n['reopened']} tried again, {n['kept']} stay STOPPED until the code changes")
     else:
         if not node_lock.take():     # 이 노드의 GPU 는 이미 다른 worker 가 쓴다: 겹쳐 돌면 서로 메모리 부족으로 죽는다
             print(f"a worker already runs on this node: {node_lock.holder()}", flush=True)

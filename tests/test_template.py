@@ -1,6 +1,6 @@
 """이 PC(CPU)에서 도는 시험. 모델을 받지 않는다(POLICY 점검표 12). GPU 노드에서 돌리지 않는다.
 - 중간에 kill 한 뒤 재개한 결과 = 한 번에 돈 결과 (R1)
-- 사용자가 칠 실제 명령: bash scripts/run.sh status·report·retry-failed, 잘못된 인자, WORK 위치 거부, runs/ 진짜 폴더 거부 (R3·R7)
+- 사용자가 칠 실제 명령: bash scripts/run.sh status·report, 잘못된 인자, WORK 위치 거부, runs/ 진짜 폴더 거부 (R3·R7)
 - 조기 중단 gate (R2), lease·실패 예산 (R4·R5), status 의 움직이는 숫자·재시작 경고 (R6)
 - import 폐포: src/ 만 빈 폴더에 복사해 다른 cwd 에서 모든 모듈 import (R8)
 """
@@ -106,7 +106,6 @@ class CliTest(Base):
         r = self.run_sh("report")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertTrue(Path(r.stdout.strip()).is_file())
-        self.assertEqual(self.run_sh("retry-failed").returncode, 0)
 
     def test_report_is_text_only(self):
         """R17: the cluster never writes LaTeX; the report is one .txt and .tex tables are made on the PC."""
@@ -120,7 +119,7 @@ class CliTest(Base):
         self.assertNotIn("\\begin{tabular}", Path(r.stdout.strip()).read_text())
 
     def test_wrong_words_are_refused(self):
-        for args in (["v4"], ["all", "v4"], ["bogus"]):
+        for args in (["v4"], ["all", "v4"], ["bogus"], ["retry-failed"]):
             self.assertEqual(self.run_sh(*args).returncode, 2, args)
 
     def test_work_outside_group_volume_is_refused(self):
@@ -245,6 +244,22 @@ class LeaseStatusTest(Base):
         a.record_failure("t/1", "x"); a.record_failure("t/1", "y")
         self.assertTrue(a.stopped("t/1"))
         self.assertFalse(Leases(self.work / "runs", code="c2").stopped("t/1"), "new code gets a new budget")
+
+    def test_a_start_reopens_stopped_tasks_twice_per_code(self):
+        a = Leases(self.work / "runs", code="c1", worker="h:gpu0:pid1")
+        fail = lambda error="x": [a.record_failure("t/1", error) for _ in range(2)]  # noqa: E731
+        for _ in range(2):
+            fail()
+            self.assertTrue(a.stopped("t/1"))
+            self.assertEqual(a.restart_failed(), {"reopened": 1, "kept": 0})
+            self.assertFalse(a.stopped("t/1"))
+            self.assertEqual(a.restart_failed(), {"reopened": 0, "kept": 0})   # 두 번째 노드의 시작은 횟수를 쓰지 않는다
+        fail()
+        self.assertEqual(a.restart_failed(), {"reopened": 0, "kept": 1})
+        self.assertTrue(a.stopped("t/1"))
+        self.assertFalse(Leases(self.work / "runs", code="c2").stopped("t/1"))
+        a.record_failure("t/2", "GateStop: 20%"); a.record_failure("t/2", "GateStop: 20%")
+        self.assertEqual(a.restart_failed()["reopened"], 0)
 
     def test_status_warns_on_restarts_without_progress(self):
         cfg = json.loads(FIXTURE.read_text())

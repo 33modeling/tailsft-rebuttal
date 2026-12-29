@@ -1,2 +1,3 @@
 {"at": "2026-12-29 00:11 KST", "total": 144, "done": null, "left": null, "failed": null, "delta": {}, "note": "현황 기록 추가: push마다 PROGRESS.md, 클러스터 status마다 LIVE.md"}
 {"at": "2026-12-29 19:47 KST", "total": 144, "done": null, "left": null, "failed": null, "delta": {}, "note": "AGENTS.md lists tasks to try with a local model on a new computer"}
+{"at": "2026-12-29 21:56 KST", "total": 144, "done": null, "left": null, "failed": null, "delta": {}, "note": "Hung GPU children are ended after 2 silent hours and counted as a failure; every run.sh start reopens STOPPED tasks (at most 2 times per code), retry-failed removed"}

@@ -51,14 +51,15 @@ User rule (2026-12-28): every push records the state of the experiments, so that
 The task list is built from `study` at load time; do not write tasks into `configs/experiment.json` by hand. `tests/fixtures/template_experiment.json` is only for the template tests.
 
 ## Rules that are easy to break
-- The commands stay the same for every experiment: `bash scripts/run.sh`, `status [--full]`, `report`, `retry-failed`. No arguments such as `run.sh v2`. No CPU tests in `run.sh`.
+- The commands stay the same for every experiment: `bash scripts/run.sh`, `status [--full]`, `report`. No arguments such as `run.sh v2`. No CPU tests in `run.sh`.
 - One worker per node; each task uses all GPUs of that node. `node_lock.py` holds the node; `run.sh` on a node with a live worker follows it and starts nothing.
 - Before writing to the shared folder call `lease.check()`: a worker that stalled may have lost its task, and then it must stop without saving.
 - Saved answers are reused only under the same `evaluate.setting` (prompt format, sampling, model), saved scores only from the same `grader.version()`. The prompt format may change only until the pilot has passed.
 - `rand` and `cur` must leave out the same number of examples per selection batch as `tail`, and one training seed gives the same data order in every arm. Otherwise the arms cannot be compared seed by seed.
 - One grader for every arm, for reward and evaluation.
 - The pilot (`pilot/eval-format`) gates everything that needs model output. Do not bypass it or lower `pilot_min_boxed` to get past a failure.
-- A stop signal or a lost node is not a failure: save, release the lease, resume from the last save. Failures are counted per task and code version. Three different tasks failing in a row end the worker (`NODE STOPPED`), and a failed task goes to another live node first. Do not clear failure records at start.
+- A stop signal or a lost node is not a failure: save, release the lease, resume from the last save. Failures are counted per task and code version. Three different tasks failing in a row end the worker (`NODE STOPPED`), and a failed task goes to another live node first. Do not clear failure records at start: `run.sh` reopens STOPPED tasks through `Leases.restart_failed`, at most 2 times per code version (a gate stop only under new code). The only command to give the user is `bash scripts/run.sh` on a new node.
+- GPU children that print and save nothing for 2 hours are ended as a failure (`children.Stalled`, `STALL_SECONDS`). A new kind of child must print or save more often than that.
 - Task completion, interruption and GPU checks must work under `torchrun`, where a child's exit code is not the worker's own.
 - The cluster writes plain text, JSON and similar data, never `.tex`. `report` accepts only a `.txt` path.
 - `--limit` is refused for this config: shortened runs are never results.

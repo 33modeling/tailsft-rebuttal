@@ -10,6 +10,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from tailsft_rebuttal import __main__ as M  # noqa: E402
+from tailsft_rebuttal import children  # noqa: E402
 from tailsft_rebuttal.lease import Leases  # noqa: E402
 
 
@@ -63,6 +64,32 @@ class BrokenNode(unittest.TestCase):
         done, stopped, starts, codes = self.run_nodes(tasks_of(["sft", "eval"], 8), ["n1:gpu0:pid1"],
                                                       fails=lambda host, t: t["kind"] == "sft")
         self.assertEqual(len([x for x in done if x.startswith("eval")]), 4)
+
+
+class HungChild(unittest.TestCase):
+    """A child stuck in a GPU call is ended as a failure; one that still prints or saves goes on."""
+
+    def run_child(self, code, stall):
+        with tempfile.TemporaryDirectory() as tmp:
+            return children.run([("gen-0", [sys.executable, "-uc", code, tmp], dict(os.environ))], tmp, poll=0.1, stall=stall,
+                                on_poll=lambda: (Path(tmp) / "progress.json").write_text("{}"))
+
+    def test_silent_child_is_ended_and_fails(self):
+        for head in ("", "import signal; signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"):
+            began, procs, real = time.monotonic(), [], children.subprocess.Popen
+            with mock.patch.object(children.subprocess, "Popen", lambda *a, **k: procs.append(real(*a, **k)) or procs[-1]), \
+                    self.assertRaisesRegex(children.Stalled, "loading weights"):
+                self.run_child(head + "import time; print('loading weights'); time.sleep(60)", 1.5)
+            self.assertLess(time.monotonic() - began, 20)
+            self.assertIsNotNone(procs[0].poll())
+
+    def test_printing_or_saving_child_goes_on(self):
+        for act in ("print(i)", "open(sys.argv[1] + '/steps.jsonl', 'a').write('x')"):
+            code = f"import sys, time\nfor i in range(12):\n    {act}\n    time.sleep(0.3)"
+            self.assertEqual(self.run_child(code, 1.5), {"gen-0": 0})
+
+    def test_zero_turns_it_off(self):
+        self.assertEqual(self.run_child("import time; time.sleep(1.5)", 0), {"gen-0": 0})
 
 
 if __name__ == "__main__":

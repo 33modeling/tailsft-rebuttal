@@ -5,7 +5,7 @@ OOM-046(같은 실패 무한 반복), V8-106/110/152(영구 제외). POLICY R4·
 - lease = runs/.leases/<task>/ 를 mkdir(네트워크 FS 에서도 원자적), owner.json(host·gpu·pid)을 beat 초마다 다시 씀.
   stale 초 넘게 오래됐거나 이 호스트에서 주인 프로세스가 없으면 다른 worker 가 가져간다(작업은 마지막 저장에서 재개).
 - 실패 = runs/.failures/<task>.json, (작업, 코드 버전) 단위로 센다. 같은 코드로 max_failures 번이면 STOPPED,
-  새 코드면 새 예산. 한 노드에서 실패한 작업의 다음 시도는 살아 있는 다른 노드가 맡는다(left_to_others). 시작할 때 기록을 통째로 지우지 않는다. 멈춤 신호(Interrupted)는 실패로 세지 않는다.
+  새 코드면 새 예산. run.sh 를 다시 켜면 STOPPED 를 같은 코드에서 2번까지 다시 연다(restart_failed). 한 노드에서 실패한 작업의 다음 시도는 살아 있는 다른 노드가 맡는다(left_to_others). 시작할 때 기록을 통째로 지우지 않는다. 멈춤 신호(Interrupted)는 실패로 세지 않는다.
 - 주인 확인: owner.json 의 token 이 내 것이 아니면 빼앗긴 것이다. 그때는 owner.json 을 다시 쓰거나 폴더를 지우지 않고, check() 가
   LeaseLost 를 낸다. 작업은 저장·내보내기·COMPLETE.json 앞에서 check() 를 부르고, 자식 프로세스에는 LEASE_ENV 로 알려 준다.
 """
@@ -126,7 +126,7 @@ class Leases:
 
     def failure_count(self, task_id):
         rec = read_json(self._fail_path(task_id), {}) or {}
-        return sum(1 for f in rec.get("failures", []) if f.get("code") == self.code)
+        return sum(1 for f in rec.get("failures", []) if f.get("code") == self.code and not f.get("reopened"))
 
     # ---------- 고장 난 노드 ----------
     def beat_worker(self):
@@ -183,13 +183,27 @@ class Leases:
         rec["failures"].append({"code": self.code, "worker": self.worker, "at": time.time(), "error": str(error)[-2000:]})
         write_json(p, rec)
 
-    def retry_failed(self):
-        """사람이 원인을 고친 뒤: 실패 기록 전부 지움."""
-        n = 0
-        for f in self.failures.glob("*.json"):
-            f.unlink()
-            n += 1
-        return n
+    def restart_failed(self, max_restarts=2):
+        """run.sh 가 켜질 때마다 부른다: 사람이 따로 칠 명령이 없다. 이 코드로 STOPPED 된 작업을 max_restarts 번까지 다시
+        연다. 기록은 지우지 않는다(지우면 늘 실패하는 작업이 노드가 켜질 때마다 돈다, a9ce5db). gate 로 멈춘 작업은
+        저장된 답이 같아 결과도 같으므로 새 코드에서만 다시 돈다. 반환: {"reopened": n, "kept": n}"""
+        out = {"reopened": 0, "kept": 0}
+        for path in self.failures.glob("*.json"):
+            rec = read_json(path, {}) or {}
+            mine = [f for f in rec.get("failures", []) if f.get("code") == self.code]
+            live = [f for f in mine if not f.get("reopened")]
+            if len(live) < self.max_failures:
+                continue
+            used = rec.setdefault("restarts", {}).get(self.code, 0)
+            if used >= max_restarts or str(live[-1].get("error")).startswith("GateStop"):
+                out["kept"] += 1
+                continue
+            for f in live:
+                f["reopened"] = True
+            rec["restarts"][self.code] = used + 1
+            write_json(path, rec)
+            out["reopened"] += 1
+        return out
 
 
 class Lease:

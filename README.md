@@ -53,7 +53,6 @@ The map shows selected references at this revision. Follow the linked lines for 
 bash scripts/run.sh                 # setup once, node check, one worker using all GPUs of this node, report at the end
 bash scripts/run.sh status [--full] # moving numbers, starts, summary box last (KST)
 bash scripts/run.sh report          # one text file (results, GRPO selection, preregistered tests)
-bash scripts/run.sh retry-failed    # after fixing a cause
 ```
 
 Done and left experiments at the last push: [PROGRESS.md](PROGRESS.md). On the cluster: `runs/progress/LIVE.md`, rewritten by every `status`.
@@ -62,6 +61,9 @@ Done and left experiments at the last push: [PROGRESS.md](PROGRESS.md). On the c
   a boxed answer), base-model loss, SFT seed by seed with evaluations, learning-rate runs, GRPO with evaluations.
 - `run.sh` again on a node whose worker still runs (for example after an SSH drop) follows that worker's log; it does not
   start a second one, and Ctrl-C stops the worker as usual.
+- A task that failed twice is STOPPED. The next `run.sh` start tries it again: always after a code change, at most 2 times
+  under the same code. A task stopped by a gate waits for new code.
+- A GPU task that prints and saves nothing for 2 hours is ended and counted as failed; another live node takes it next.
 - Stop with Ctrl-C: the running task saves (SFT checkpoint, generated rows, verl checkpoint) and any node resumes it.
 
 ## Tests (this PC, CPU, no model download)

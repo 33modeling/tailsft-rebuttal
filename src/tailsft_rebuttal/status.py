@@ -48,7 +48,7 @@ def rows(runs, cfg, leases):
 def render(runs, cfg, leases, full=False):
     rs = rows(runs, cfg, leases)
     lines = [f"tailsft-rebuttal status  {kst()}  code {leases.code}", "saved/total: sft = optimizer steps, grpo = steps (latest checkpoint), eval = rows (problem x seed set), init-ce = examples"]
-    attention = [f"  ! {r['id']}: FAILED {r['failures']}x under this code (fix, then run.sh retry-failed)" for r in rs if r["state"] == "FAILED"]
+    attention = [f"  ! {r['id']}: FAILED {r['failures']}x under this code (the next run.sh start tries it again, at most 2 times per code version)" for r in rs if r["state"] == "FAILED"]
     attention += [f"  ! {r['id']}: {r['starts']} starts and no new rows since the last 3 (restarting without progress)" for r in rs if r["stuck"]]
     attention += [f"  ! {r['id']}: last progress from code {r['code']}, now {leases.code}" for r in rs if r["code"] not in ("-", leases.code) and r["state"] != "DONE"]
     lines += ["needs attention:"] + (attention or ["  none"])
