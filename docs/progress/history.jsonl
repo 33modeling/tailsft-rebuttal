@@ -10,3 +10,4 @@
 {"at": "2026-12-30 01:40 KST", "total": 144, "done": null, "left": null, "failed": null, "delta": {}, "note": "GPU check before tasks and after failures; node faults are not counted (CPU tests with a fake GPU only)"}
 {"at": "2026-12-30 03:04 KST", "total": 144, "done": null, "left": null, "failed": null, "delta": {}, "note": "Queue, lease, storage and settings gaps from past cluster incidents closed, each with a regression test (CPU only)"}
 {"at": "2026-12-31 11:06 KST", "total": 144, "done": null, "left": null, "failed": null, "delta": {}, "note": "진행 기록 파일을 다른 두 저장소와 같게 갱신"}
+{"at": "2027-01-01 09:19 KST", "total": 144, "done": null, "left": null, "failed": null, "delta": {}, "note": "README와 코드 구조도에서 모듈 간 연결과 참조 위치를 갱신했다. 실험 코드와 측정값은 그대로다."}

@@ -1,110 +1,136 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 940 982" width="940" height="982" role="img" aria-labelledby="title description">
-<title id="title">tailsft-rebuttal · Code structure</title>
-<desc id="description">src/tailsft_rebuttal/__main__.py · src/tailsft_rebuttal/tasks.py · src/tailsft_rebuttal/initce.py · run</desc>
-<rect width="940" height="982" rx="12" fill="#f5f8fa"/>
-<path d="M24 69H916" stroke="#b8cbd4"/>
-<text x="25" y="42" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="23" font-weight="700" text-anchor="start" fill="#0f2e41">tailsft-rebuttal</text>
-<text x="915" y="41" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="16" font-weight="500" text-anchor="end" fill="#3c5869">Git  /  be8bbdfb3c</text>
-<rect x="24" y="150" width="342" height="56" rx="7" fill="#152f45" stroke="#152f45"/>
-<text x="38" y="173" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="17" font-weight="700" text-anchor="start" fill="#ffffff">__main__.py</text>
-<text x="38" y="195" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="14" font-weight="500" text-anchor="start" fill="#c4e2ea">src/tailsft_rebuttal/</text>
-<text x="354" y="174" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="13" font-weight="700" text-anchor="end" fill="#b0eadf">PY</text>
-<path d="M366 178 H397 M397 112 V244" stroke="#386581" stroke-width="2" fill="none"/>
-<circle cx="397" cy="178" r="3.5" fill="#386581"/>
-<path d="M397 112H516" stroke="#386581" stroke-width="1.8"/><path d="M514 107l10 5-10 5Z" fill="#386581"/>
-<text x="457" y="103" font-family="DejaVu Sans,Noto Sans CJK KR,sans-serif" font-size="14" font-weight="600" text-anchor="middle" fill="#386581">imports</text>
-<rect x="526" y="84" width="390" height="56" rx="7" fill="#ffffff" stroke="#adbfcc"/>
-<text x="540" y="107" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="17" font-weight="700" text-anchor="start" fill="#14364a">lease.py</text>
-<text x="540" y="129" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="14" font-weight="500" text-anchor="start" fill="#466274">src/tailsft_rebuttal/</text>
-<text x="904" y="108" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="13" font-weight="700" text-anchor="end" fill="#12625c">PY</text>
-<path d="M397 178H516" stroke="#386581" stroke-width="1.8"/><path d="M514 173l10 5-10 5Z" fill="#386581"/>
-<text x="457" y="169" font-family="DejaVu Sans,Noto Sans CJK KR,sans-serif" font-size="14" font-weight="600" text-anchor="middle" fill="#386581">imports</text>
-<rect x="526" y="150" width="390" height="56" rx="7" fill="#ffffff" stroke="#adbfcc"/>
-<text x="540" y="173" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="17" font-weight="700" text-anchor="start" fill="#14364a">status.py</text>
-<text x="540" y="195" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="14" font-weight="500" text-anchor="start" fill="#466274">src/tailsft_rebuttal/</text>
-<text x="904" y="174" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="13" font-weight="700" text-anchor="end" fill="#12625c">PY</text>
-<path d="M397 244H516" stroke="#386581" stroke-width="1.8"/><path d="M514 239l10 5-10 5Z" fill="#386581"/>
-<text x="457" y="235" font-family="DejaVu Sans,Noto Sans CJK KR,sans-serif" font-size="14" font-weight="600" text-anchor="middle" fill="#386581">imports</text>
-<rect x="526" y="216" width="390" height="56" rx="7" fill="#ffffff" stroke="#adbfcc"/>
-<text x="540" y="239" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="17" font-weight="700" text-anchor="start" fill="#14364a">tasks.py</text>
-<text x="540" y="261" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="14" font-weight="500" text-anchor="start" fill="#466274">src/tailsft_rebuttal/</text>
-<text x="904" y="240" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="13" font-weight="700" text-anchor="end" fill="#12625c">PY</text>
-<path d="M24 286H916" stroke="#cedae0" stroke-dasharray="3 5"/>
-<rect x="24" y="366" width="342" height="56" rx="7" fill="#152f45" stroke="#152f45"/>
-<text x="38" y="389" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="17" font-weight="700" text-anchor="start" fill="#ffffff">tasks.py</text>
-<text x="38" y="411" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="14" font-weight="500" text-anchor="start" fill="#c4e2ea">src/tailsft_rebuttal/</text>
-<text x="354" y="390" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="13" font-weight="700" text-anchor="end" fill="#b0eadf">PY</text>
-<path d="M366 394 H397 M397 328 V460" stroke="#386581" stroke-width="2" fill="none"/>
-<circle cx="397" cy="394" r="3.5" fill="#386581"/>
-<path d="M397 328H516" stroke="#386581" stroke-width="1.8"/><path d="M514 323l10 5-10 5Z" fill="#386581"/>
-<text x="457" y="319" font-family="DejaVu Sans,Noto Sans CJK KR,sans-serif" font-size="14" font-weight="600" text-anchor="middle" fill="#386581">imports</text>
-<rect x="526" y="300" width="390" height="56" rx="7" fill="#ffffff" stroke="#adbfcc"/>
-<text x="540" y="323" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="17" font-weight="700" text-anchor="start" fill="#14364a">children.py</text>
-<text x="540" y="345" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="14" font-weight="500" text-anchor="start" fill="#466274">src/tailsft_rebuttal/</text>
-<text x="904" y="324" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="13" font-weight="700" text-anchor="end" fill="#12625c">PY</text>
-<path d="M397 394H516" stroke="#386581" stroke-width="1.8"/><path d="M514 389l10 5-10 5Z" fill="#386581"/>
-<text x="457" y="385" font-family="DejaVu Sans,Noto Sans CJK KR,sans-serif" font-size="14" font-weight="600" text-anchor="middle" fill="#386581">imports</text>
-<rect x="526" y="366" width="390" height="56" rx="7" fill="#ffffff" stroke="#adbfcc"/>
-<text x="540" y="389" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="17" font-weight="700" text-anchor="start" fill="#14364a">data.py</text>
-<text x="540" y="411" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="14" font-weight="500" text-anchor="start" fill="#466274">src/tailsft_rebuttal/</text>
-<text x="904" y="390" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="13" font-weight="700" text-anchor="end" fill="#12625c">PY</text>
-<path d="M397 460H516" stroke="#386581" stroke-width="1.8"/><path d="M514 455l10 5-10 5Z" fill="#386581"/>
-<text x="457" y="451" font-family="DejaVu Sans,Noto Sans CJK KR,sans-serif" font-size="14" font-weight="600" text-anchor="middle" fill="#386581">imports</text>
-<rect x="526" y="432" width="390" height="56" rx="7" fill="#ffffff" stroke="#adbfcc"/>
-<text x="540" y="455" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="17" font-weight="700" text-anchor="start" fill="#14364a">initce.py</text>
-<text x="540" y="477" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="14" font-weight="500" text-anchor="start" fill="#466274">src/tailsft_rebuttal/</text>
-<text x="904" y="456" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="13" font-weight="700" text-anchor="end" fill="#12625c">PY</text>
-<path d="M24 502H916" stroke="#cedae0" stroke-dasharray="3 5"/>
-<rect x="24" y="582" width="342" height="56" rx="7" fill="#152f45" stroke="#152f45"/>
-<text x="38" y="605" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="17" font-weight="700" text-anchor="start" fill="#ffffff">initce.py</text>
-<text x="38" y="627" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="14" font-weight="500" text-anchor="start" fill="#c4e2ea">src/tailsft_rebuttal/</text>
-<text x="354" y="606" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="13" font-weight="700" text-anchor="end" fill="#b0eadf">PY</text>
-<path d="M366 610 H397 M397 544 V676" stroke="#386581" stroke-width="2" fill="none"/>
-<circle cx="397" cy="610" r="3.5" fill="#386581"/>
-<path d="M397 544H516" stroke="#386581" stroke-width="1.8"/><path d="M514 539l10 5-10 5Z" fill="#386581"/>
-<text x="457" y="535" font-family="DejaVu Sans,Noto Sans CJK KR,sans-serif" font-size="14" font-weight="600" text-anchor="middle" fill="#386581">imports</text>
-<rect x="526" y="516" width="390" height="56" rx="7" fill="#ffffff" stroke="#adbfcc"/>
-<text x="540" y="539" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="17" font-weight="700" text-anchor="start" fill="#14364a">lease.py</text>
-<text x="540" y="561" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="14" font-weight="500" text-anchor="start" fill="#466274">src/tailsft_rebuttal/</text>
-<text x="904" y="540" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="13" font-weight="700" text-anchor="end" fill="#12625c">PY</text>
-<path d="M397 610H516" stroke="#386581" stroke-width="1.8"/><path d="M514 605l10 5-10 5Z" fill="#386581"/>
-<text x="457" y="601" font-family="DejaVu Sans,Noto Sans CJK KR,sans-serif" font-size="14" font-weight="600" text-anchor="middle" fill="#386581">imports</text>
-<rect x="526" y="582" width="390" height="56" rx="7" fill="#ffffff" stroke="#adbfcc"/>
-<text x="540" y="605" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="17" font-weight="700" text-anchor="start" fill="#14364a">resume.py</text>
-<text x="540" y="627" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="14" font-weight="500" text-anchor="start" fill="#466274">src/tailsft_rebuttal/</text>
-<text x="904" y="606" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="13" font-weight="700" text-anchor="end" fill="#12625c">PY</text>
-<path d="M397 676H516" stroke="#386581" stroke-width="1.8"/><path d="M514 671l10 5-10 5Z" fill="#386581"/>
-<text x="457" y="667" font-family="DejaVu Sans,Noto Sans CJK KR,sans-serif" font-size="14" font-weight="600" text-anchor="middle" fill="#386581">imports</text>
-<rect x="526" y="648" width="390" height="56" rx="7" fill="#ffffff" stroke="#adbfcc"/>
-<text x="540" y="671" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="17" font-weight="700" text-anchor="start" fill="#14364a">data.py</text>
-<text x="540" y="693" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="14" font-weight="500" text-anchor="start" fill="#466274">src/tailsft_rebuttal/</text>
-<text x="904" y="672" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="13" font-weight="700" text-anchor="end" fill="#12625c">PY</text>
-<path d="M24 718H916" stroke="#cedae0" stroke-dasharray="3 5"/>
-<rect x="24" y="798" width="342" height="56" rx="7" fill="#0d5357" stroke="#0d5357"/>
-<text x="38" y="821" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="17" font-weight="700" text-anchor="start" fill="#ffffff">run()</text>
-<text x="38" y="843" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="14" font-weight="500" text-anchor="start" fill="#c4e2ea">src/tailsft_rebuttal/tasks.py</text>
-<text x="354" y="822" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="13" font-weight="700" text-anchor="end" fill="#b0eadf">FN</text>
-<path d="M366 826 H397 M397 760 V892" stroke="#0b7774" stroke-width="2" fill="none"/>
-<circle cx="397" cy="826" r="3.5" fill="#0b7774"/>
-<path d="M397 760H516" stroke="#0b7774" stroke-width="1.8"/><path d="M514 755l10 5-10 5Z" fill="#0b7774"/>
-<text x="457" y="751" font-family="DejaVu Sans,Noto Sans CJK KR,sans-serif" font-size="14" font-weight="600" text-anchor="middle" fill="#0b7774">calls</text>
-<rect x="526" y="732" width="390" height="56" rx="7" fill="#ffffff" stroke="#adbfcc"/>
-<text x="540" y="755" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="17" font-weight="700" text-anchor="start" fill="#14364a">run_example()</text>
-<text x="540" y="777" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="14" font-weight="500" text-anchor="start" fill="#466274">src/tailsft_rebuttal/tasks.py</text>
-<text x="904" y="756" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="13" font-weight="700" text-anchor="end" fill="#12625c">FN</text>
-<path d="M397 826H516" stroke="#0b7774" stroke-width="1.8"/><path d="M514 821l10 5-10 5Z" fill="#0b7774"/>
-<text x="457" y="817" font-family="DejaVu Sans,Noto Sans CJK KR,sans-serif" font-size="14" font-weight="600" text-anchor="middle" fill="#0b7774">calls</text>
-<rect x="526" y="798" width="390" height="56" rx="7" fill="#ffffff" stroke="#adbfcc"/>
-<text x="540" y="821" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="17" font-weight="700" text-anchor="start" fill="#14364a">task_dir()</text>
-<text x="540" y="843" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="14" font-weight="500" text-anchor="start" fill="#466274">src/tailsft_rebuttal/tasks.py</text>
-<text x="904" y="822" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="13" font-weight="700" text-anchor="end" fill="#12625c">FN</text>
-<path d="M397 892H516" stroke="#0b7774" stroke-width="1.8"/><path d="M514 887l10 5-10 5Z" fill="#0b7774"/>
-<text x="457" y="883" font-family="DejaVu Sans,Noto Sans CJK KR,sans-serif" font-size="14" font-weight="600" text-anchor="middle" fill="#0b7774">calls</text>
-<rect x="526" y="864" width="390" height="56" rx="7" fill="#ffffff" stroke="#adbfcc"/>
-<text x="540" y="887" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="17" font-weight="700" text-anchor="start" fill="#14364a">_start_real()</text>
-<text x="540" y="909" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="14" font-weight="500" text-anchor="start" fill="#466274">src/tailsft_rebuttal/tasks.py</text>
-<text x="904" y="888" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="13" font-weight="700" text-anchor="end" fill="#12625c">FN</text>
-<path d="M24 934H916" stroke="#b8cbd4"/>
-<text x="24" y="963" font-family="DejaVu Sans,Noto Sans CJK KR,sans-serif" font-size="15" font-weight="500" text-anchor="start" fill="#3e5968">Selected paths  ·  Each arrow names the relationship it shows.</text>
-<text x="915" y="963" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="15" font-weight="500" text-anchor="end" fill="#3e5968">33modeling</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="787" viewBox="0 0 960 787" role="img" aria-labelledby="title desc">
+<title id="title">tailsft-rebuttal · Module relationships</title>
+<desc id="desc">__main__.py imports · L15 → children.py | __main__.py imports · L16 → lease.py | __main__.py imports · L22 → tasks.py | tasks.py imports · L16 → checkpoints.py | tasks.py imports · L16 → operations.py | tasks.py imports · L245 → data.py | data.py imports · L23 → prompts.py | data.py imports · L25 → resume.py | data.py imports · L50 → models.py | run() calls · L370 → run_example() | run() calls · L374 → task_dir() | run() calls · L376 → changed()</desc>
+<rect width="960" height="787" fill="#f7fafc"/>
+<text x="25" y="104" font-family="DejaVu Sans,Noto Sans CJK KR,Apple SD Gothic Neo,sans-serif" font-size="18" font-weight="700" text-anchor="start" fill="#112b41">Dependency path</text>
+<text x="934" y="104" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="16" font-weight="400" text-anchor="end" fill="#435d70">__main__.py   /   tasks.py   /   data.py</text>
+<path d="M265 157h85" fill="none" stroke="#93400f" stroke-width="2" stroke-linejoin="round"/>
+<path d="M348 152l8 5-8 5Z" fill="#93400f" stroke="#93400f" stroke-width="1" stroke-linejoin="round"/>
+<text x="312" y="145" font-family="DejaVu Sans,Noto Sans CJK KR,Apple SD Gothic Neo,sans-serif" font-size="13" font-weight="700" text-anchor="middle" fill="#93400f">imports</text>
+<text x="312" y="178" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="14" font-weight="400" text-anchor="middle" fill="#435d70">L22</text>
+<g><title>src/tailsft_rebuttal/__main__.py</title>
+<rect x="24" y="120" width="241" height="71" rx="10" fill="#93400f" stroke="#93400f"/>
+<text x="39" y="148" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="17" font-weight="700" text-anchor="start" fill="#ffffff">__main__.py</text>
+<text x="39" y="172" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="15" font-weight="400" text-anchor="start" fill="#f4f8ff">completion…t_rebuttal</text>
+</g>
+<path d="M37 191V251H53" fill="none" stroke="#93400f" stroke-width="2" stroke-linejoin="round"/>
+<path d="M49 246l7 5-7 5Z" fill="#93400f" stroke="#93400f" stroke-width="1" stroke-linejoin="round"/>
+<g><title>src/tailsft_rebuttal/children.py</title>
+<rect x="58" y="206" width="207" height="90" rx="10" fill="#ffffff" stroke="#c7d6e0"/>
+<rect x="58" y="216" width="4" height="70" rx="2" fill="#93400f" stroke="none"/>
+<text x="73" y="228" font-family="DejaVu Sans,Noto Sans CJK KR,Apple SD Gothic Neo,sans-serif" font-size="14" font-weight="700" text-anchor="start" fill="#93400f">imports · L15</text>
+<text x="73" y="256" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="17" font-weight="700" text-anchor="start" fill="#112b41">children.py</text>
+<text x="73" y="280" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="15" font-weight="400" text-anchor="start" fill="#435d70">stop_fil…rebuttal</text>
+</g>
+<path d="M37 251V352H53" fill="none" stroke="#93400f" stroke-width="2" stroke-linejoin="round"/>
+<path d="M49 347l7 5-7 5Z" fill="#93400f" stroke="#93400f" stroke-width="1" stroke-linejoin="round"/>
+<g><title>src/tailsft_rebuttal/lease.py</title>
+<rect x="58" y="307" width="207" height="90" rx="10" fill="#ffffff" stroke="#c7d6e0"/>
+<rect x="58" y="317" width="4" height="70" rx="2" fill="#93400f" stroke="none"/>
+<text x="73" y="329" font-family="DejaVu Sans,Noto Sans CJK KR,Apple SD Gothic Neo,sans-serif" font-size="14" font-weight="700" text-anchor="start" fill="#93400f">imports · L16</text>
+<text x="73" y="357" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="17" font-weight="700" text-anchor="start" fill="#112b41">lease.py</text>
+<text x="73" y="381" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="15" font-weight="400" text-anchor="start" fill="#435d70">node_id …rebuttal</text>
+</g>
+<path d="M600 157h85" fill="none" stroke="#93400f" stroke-width="2" stroke-linejoin="round"/>
+<path d="M683 152l8 5-8 5Z" fill="#93400f" stroke="#93400f" stroke-width="1" stroke-linejoin="round"/>
+<text x="647" y="145" font-family="DejaVu Sans,Noto Sans CJK KR,Apple SD Gothic Neo,sans-serif" font-size="13" font-weight="700" text-anchor="middle" fill="#93400f">imports</text>
+<text x="647" y="178" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="14" font-weight="400" text-anchor="middle" fill="#435d70">L245</text>
+<g><title>src/tailsft_rebuttal/tasks.py</title>
+<rect x="359" y="120" width="241" height="71" rx="10" fill="#93400f" stroke="#93400f"/>
+<text x="374" y="148" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="17" font-weight="700" text-anchor="start" fill="#ffffff">tasks.py</text>
+<text x="374" y="172" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="15" font-weight="400" text-anchor="start" fill="#f4f8ff">load_confi…t_rebuttal</text>
+</g>
+<path d="M372 191V251H388" fill="none" stroke="#93400f" stroke-width="2" stroke-linejoin="round"/>
+<path d="M384 246l7 5-7 5Z" fill="#93400f" stroke="#93400f" stroke-width="1" stroke-linejoin="round"/>
+<g><title>src/tailsft_rebuttal/checkpoints.py</title>
+<rect x="393" y="206" width="207" height="90" rx="10" fill="#ffffff" stroke="#c7d6e0"/>
+<rect x="393" y="216" width="4" height="70" rx="2" fill="#93400f" stroke="none"/>
+<text x="408" y="228" font-family="DejaVu Sans,Noto Sans CJK KR,Apple SD Gothic Neo,sans-serif" font-size="14" font-weight="700" text-anchor="start" fill="#93400f">imports · L16</text>
+<text x="408" y="256" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="17" font-weight="700" text-anchor="start" fill="#112b41">checkpoints.py</text>
+<text x="408" y="280" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="15" font-weight="400" text-anchor="start" fill="#435d70">digest  …rebuttal</text>
+</g>
+<path d="M372 251V352H388" fill="none" stroke="#93400f" stroke-width="2" stroke-linejoin="round"/>
+<path d="M384 347l7 5-7 5Z" fill="#93400f" stroke="#93400f" stroke-width="1" stroke-linejoin="round"/>
+<g><title>src/tailsft_rebuttal/operations.py</title>
+<rect x="393" y="307" width="207" height="90" rx="10" fill="#ffffff" stroke="#c7d6e0"/>
+<rect x="393" y="317" width="4" height="70" rx="2" fill="#93400f" stroke="none"/>
+<text x="408" y="329" font-family="DejaVu Sans,Noto Sans CJK KR,Apple SD Gothic Neo,sans-serif" font-size="14" font-weight="700" text-anchor="start" fill="#93400f">imports · L16</text>
+<text x="408" y="357" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="17" font-weight="700" text-anchor="start" fill="#112b41">operations.py</text>
+<text x="408" y="381" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="15" font-weight="400" text-anchor="start" fill="#435d70">estimate…rebuttal</text>
+</g>
+<g><title>src/tailsft_rebuttal/data.py</title>
+<rect x="694" y="120" width="241" height="71" rx="10" fill="#93400f" stroke="#93400f"/>
+<text x="709" y="148" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="17" font-weight="700" text-anchor="start" fill="#ffffff">data.py</text>
+<text x="709" y="172" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="15" font-weight="400" text-anchor="start" fill="#f4f8ff">Data  ·  s…t_rebuttal</text>
+</g>
+<path d="M707 191V251H723" fill="none" stroke="#93400f" stroke-width="2" stroke-linejoin="round"/>
+<path d="M719 246l7 5-7 5Z" fill="#93400f" stroke="#93400f" stroke-width="1" stroke-linejoin="round"/>
+<g><title>src/tailsft_rebuttal/prompts.py</title>
+<rect x="728" y="206" width="207" height="90" rx="10" fill="#ffffff" stroke="#c7d6e0"/>
+<rect x="728" y="216" width="4" height="70" rx="2" fill="#93400f" stroke="none"/>
+<text x="743" y="228" font-family="DejaVu Sans,Noto Sans CJK KR,Apple SD Gothic Neo,sans-serif" font-size="14" font-weight="700" text-anchor="start" fill="#93400f">imports · L23</text>
+<text x="743" y="256" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="17" font-weight="700" text-anchor="start" fill="#112b41">prompts.py</text>
+<text x="743" y="280" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="15" font-weight="400" text-anchor="start" fill="#435d70">Prompts …rebuttal</text>
+</g>
+<path d="M707 251V352H723" fill="none" stroke="#93400f" stroke-width="2" stroke-linejoin="round"/>
+<path d="M719 347l7 5-7 5Z" fill="#93400f" stroke="#93400f" stroke-width="1" stroke-linejoin="round"/>
+<g><title>src/tailsft_rebuttal/resume.py</title>
+<rect x="728" y="307" width="207" height="90" rx="10" fill="#ffffff" stroke="#c7d6e0"/>
+<rect x="728" y="317" width="4" height="70" rx="2" fill="#93400f" stroke="none"/>
+<text x="743" y="329" font-family="DejaVu Sans,Noto Sans CJK KR,Apple SD Gothic Neo,sans-serif" font-size="14" font-weight="700" text-anchor="start" fill="#93400f">imports · L25</text>
+<text x="743" y="357" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="17" font-weight="700" text-anchor="start" fill="#112b41">resume.py</text>
+<text x="743" y="381" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="15" font-weight="400" text-anchor="start" fill="#435d70">save_sec…rebuttal</text>
+</g>
+<path d="M707 352V453H723" fill="none" stroke="#93400f" stroke-width="2" stroke-linejoin="round"/>
+<path d="M719 448l7 5-7 5Z" fill="#93400f" stroke="#93400f" stroke-width="1" stroke-linejoin="round"/>
+<g><title>src/tailsft_rebuttal/models.py</title>
+<rect x="728" y="408" width="207" height="90" rx="10" fill="#ffffff" stroke="#c7d6e0"/>
+<rect x="728" y="418" width="4" height="70" rx="2" fill="#93400f" stroke="none"/>
+<text x="743" y="430" font-family="DejaVu Sans,Noto Sans CJK KR,Apple SD Gothic Neo,sans-serif" font-size="14" font-weight="700" text-anchor="start" fill="#93400f">imports · L50</text>
+<text x="743" y="458" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="17" font-weight="700" text-anchor="start" fill="#112b41">models.py</text>
+<text x="743" y="482" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="15" font-weight="400" text-anchor="start" fill="#435d70">local_di…rebuttal</text>
+</g>
+<path d="M24 510H936" fill="none" stroke="#c7d6e0" stroke-width="1" stroke-linejoin="round"/>
+<text x="25" y="540" font-family="DejaVu Sans,Noto Sans CJK KR,Apple SD Gothic Neo,sans-serif" font-size="18" font-weight="700" text-anchor="start" fill="#112b41">Function calls</text>
+<text x="934" y="540" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="16" font-weight="400" text-anchor="end" fill="#435d70">src/tailsft_rebuttal/tasks.py</text>
+<g><title>src/tailsft_rebuttal/tasks.py · run</title>
+<rect x="215" y="556" width="530" height="71" rx="10" fill="#63449b" stroke="#63449b"/>
+<text x="230" y="584" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="19" font-weight="700" text-anchor="start" fill="#ffffff">run()</text>
+<text x="230" y="608" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="15" font-weight="400" text-anchor="start" fill="#f4f8ff">src/tailsft_rebuttal/tasks.py:368</text>
+</g>
+<path d="M480 627V644H172V656" fill="none" stroke="#63449b" stroke-width="2" stroke-linejoin="round"/>
+<path d="M167 654l5 8 5-8Z" fill="#63449b" stroke="#63449b" stroke-width="1" stroke-linejoin="round"/>
+<g><title>src/tailsft_rebuttal/tasks.py · run_example</title>
+<rect x="24" y="664" width="296" height="90" rx="10" fill="#ffffff" stroke="#c7d6e0"/>
+<rect x="24" y="674" width="4" height="70" rx="2" fill="#63449b" stroke="none"/>
+<text x="39" y="686" font-family="DejaVu Sans,Noto Sans CJK KR,Apple SD Gothic Neo,sans-serif" font-size="14" font-weight="700" text-anchor="start" fill="#63449b">calls · L370</text>
+<text x="307" y="686" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="13" font-weight="700" text-anchor="end" fill="#435d70">FN</text>
+<text x="39" y="714" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="19" font-weight="700" text-anchor="start" fill="#112b41">run_example()</text>
+<text x="39" y="738" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="15" font-weight="400" text-anchor="start" fill="#435d70">src/tailsft_r…/tasks.py:166</text>
+</g>
+<path d="M480 627V644H480V656" fill="none" stroke="#63449b" stroke-width="2" stroke-linejoin="round"/>
+<path d="M475 654l5 8 5-8Z" fill="#63449b" stroke="#63449b" stroke-width="1" stroke-linejoin="round"/>
+<g><title>src/tailsft_rebuttal/tasks.py · task_dir</title>
+<rect x="332" y="664" width="296" height="90" rx="10" fill="#ffffff" stroke="#c7d6e0"/>
+<rect x="332" y="674" width="4" height="70" rx="2" fill="#63449b" stroke="none"/>
+<text x="347" y="686" font-family="DejaVu Sans,Noto Sans CJK KR,Apple SD Gothic Neo,sans-serif" font-size="14" font-weight="700" text-anchor="start" fill="#63449b">calls · L374</text>
+<text x="615" y="686" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="13" font-weight="700" text-anchor="end" fill="#435d70">FN</text>
+<text x="347" y="714" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="19" font-weight="700" text-anchor="start" fill="#112b41">task_dir()</text>
+<text x="347" y="738" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="15" font-weight="400" text-anchor="start" fill="#435d70">src/tailsft_r…l/tasks.py:33</text>
+</g>
+<path d="M480 627V644H788V656" fill="none" stroke="#63449b" stroke-width="2" stroke-linejoin="round"/>
+<path d="M783 654l5 8 5-8Z" fill="#63449b" stroke="#63449b" stroke-width="1" stroke-linejoin="round"/>
+<g><title>src/tailsft_rebuttal/tasks.py · changed</title>
+<rect x="640" y="664" width="296" height="90" rx="10" fill="#ffffff" stroke="#c7d6e0"/>
+<rect x="640" y="674" width="4" height="70" rx="2" fill="#63449b" stroke="none"/>
+<text x="655" y="686" font-family="DejaVu Sans,Noto Sans CJK KR,Apple SD Gothic Neo,sans-serif" font-size="14" font-weight="700" text-anchor="start" fill="#63449b">calls · L376</text>
+<text x="923" y="686" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="13" font-weight="700" text-anchor="end" fill="#435d70">FN</text>
+<text x="655" y="714" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="19" font-weight="700" text-anchor="start" fill="#112b41">changed()</text>
+<text x="655" y="738" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="15" font-weight="400" text-anchor="start" fill="#435d70">src/tailsft_r…l/tasks.py:56</text>
+</g>
+<rect x="0" y="0" width="960" height="67" rx="0" fill="#112b41" stroke="none"/>
+<rect x="23" y="19" width="5" height="29" rx="2" fill="#4bd6c7" stroke="none"/>
+<text x="42" y="42" font-family="DejaVu Sans Mono,Consolas,monospace" font-size="23" font-weight="700" text-anchor="start" fill="#ffffff">tailsft-rebuttal</text>
+<text x="935" y="41" font-family="DejaVu Sans,Noto Sans CJK KR,Apple SD Gothic Neo,sans-serif" font-size="19" font-weight="700" text-anchor="end" fill="#ddf7f4">Module relationships</text>
+<path d="M24 772H936" fill="none" stroke="#c7d6e0" stroke-width="1" stroke-linejoin="round"/>
 </svg>

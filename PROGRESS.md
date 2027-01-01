@@ -7,7 +7,7 @@
 - **계획된 작업 144개. 완료 수는 확인되지 않음**
 - 완료 수의 근거: 없음. 이 PC에 도착한 클러스터 보고서가 없다. 완료 0개라는 뜻이 아니다.
 - 세는 단위: 작업 1개 = `status`의 작업 하나(노드 하나의 모든 GPU 사용).
-- 마지막 갱신: 2026-12-31 11:06 KST
+- 마지막 갱신: 2027-01-01 09:19 KST
 
 ## 현황을 답할 때
 
@@ -35,6 +35,7 @@
 
 | 시각 | 계획 | 완료 | 남음 | 실패 | 계획 변화 | 바꾼 내용 |
 |---|---:|---:|---:|---:|---|---|
+| 2027-01-01 09:19 KST | 144 | ? | ? | ? | 없음 | README와 코드 구조도에서 모듈 간 연결과 참조 위치를 갱신했다. 실험 코드와 측정값은 그대로다. |
 | 2026-12-31 11:06 KST | 144 | ? | ? | ? | 없음 | 진행 기록 파일을 다른 두 저장소와 같게 갱신 |
 | 2026-12-30 03:04 KST | 144 | ? | ? | ? | 없음 | Queue, lease, storage and settings gaps from past cluster incidents closed, each with a regression test (CPU only) |
 | 2026-12-30 01:40 KST | 144 | ? | ? | ? | 없음 | GPU check before tasks and after failures; node faults are not counted (CPU tests with a fake GPU only) |
